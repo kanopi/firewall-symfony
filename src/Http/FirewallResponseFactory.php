@@ -17,6 +17,7 @@ use Kanopi\Firewall\Exception\ChallengeSolvedException;
 use Kanopi\Firewall\Exception\FirewallBlockedException;
 use Kanopi\Firewall\Exception\FirewallLockdownException;
 use Kanopi\Firewall\Exception\FirewallRedirectException;
+use Kanopi\Firewall\Page\BlockPage;
 use Kanopi\Firewall\Utility\NoStore;
 use Kanopi\FirewallBundle\EventListener\DecisionRecorder;
 use Symfony\Component\HttpFoundation\Cookie;
@@ -61,13 +62,28 @@ final class FirewallResponseFactory
     /**
      * The refusal.
      *
-     * `text/plain` and `nosniff` are copied from the library on purpose. The
-     * banning message is a template — `{{request.header.X-Foo}}` and friends
-     * — so it can carry bytes the client chose. `interpolateTemplate()`
-     * HTML-escapes every substitution, and serving the result as something a
-     * browser will never parse as markup is the second of those two belts.
-     * Sending this as `text/html` would leave the escaping as the only thing
-     * between a blocked attacker and reflected XSS on the block page.
+     * ## The body says what it is
+     *
+     * From kanopi/firewall 2.37 the message is not always one line of text.
+     * `global.block_page` and `global.lockdown_page` make it a complete HTML
+     * document, and `global.banning_json` makes it a JSON object for a client
+     * whose first `Accept` preference is JSON. `getContentType()` says which,
+     * and this sends it, so a block page renders instead of showing as source.
+     * Plain text is still the default, and still what an unconfigured site
+     * gets.
+     *
+     * The banning message is a template — `{{request.header.X-Foo}}` and
+     * friends — so it can carry bytes the client chose. The library escapes
+     * every substitution for the type it is building, and the headers here are
+     * the belts around that, copied from `Firewall::sendRefusalHeaders()`:
+     *
+     *  - `nosniff` on every type, so a browser never guesses its way from
+     *    text or JSON into markup.
+     *  - `Content-Security-Policy: BlockPage::CONTENT_SECURITY_POLICY` with
+     *    `text/html`, which refuses every script. The page carries none, so
+     *    a substitution that slipped the escaping still cannot run. Without
+     *    it the escaping would be the only thing between a blocked attacker
+     *    and reflected XSS on the block page.
      *
      * ## Lockdown carries `Retry-After`
      *
@@ -82,9 +98,12 @@ final class FirewallResponseFactory
      *
      * @throws HttpException
      *   In `http_exception` mode, so the application's error controller
-     *   renders it. The message is dropped there: an error template is HTML
-     *   by definition, so handing it attacker-influenced text would give
-     *   back exactly the property the paragraph above is protecting.
+     *   renders it. The message is dropped there, and with it any block page
+     *   or JSON body: an error template is HTML by definition, so handing it
+     *   attacker-influenced text would give back exactly the property the
+     *   paragraphs above are protecting. The body's type and its CSP are
+     *   dropped with it, because they describe a body that is not sent, and
+     *   the CSP would refuse the scripts on the application's own error page.
      */
     public function blocked(FirewallBlockedException $exception): Response
     {
@@ -92,10 +111,15 @@ final class FirewallResponseFactory
         // A cached block page is a block that outlives the ban, served by a
         // CDN to somebody who was never blocked. See noStore() for why it
         // takes all five headers rather than `no-store`.
+        $contentType = $exception->getContentType();
         $headers = [
-            'Content-Type' => 'text/plain; charset=utf-8',
+            'Content-Type' => $contentType,
             'X-Content-Type-Options' => 'nosniff',
         ] + NoStore::HEADERS;
+
+        if (str_starts_with($contentType, 'text/html')) {
+            $headers['Content-Security-Policy'] = BlockPage::CONTENT_SECURITY_POLICY;
+        }
 
         if ($exception instanceof FirewallLockdownException) {
             $headers['Retry-After'] = (string) $exception->getRetryAfter();
@@ -107,7 +131,7 @@ final class FirewallResponseFactory
         if ($this->blockedResponse === 'http_exception') {
             throw new HttpException($status, '', $exception, array_diff_key(
                 $headers,
-                ['Content-Type' => true, 'X-Content-Type-Options' => true]
+                ['Content-Type' => true, 'X-Content-Type-Options' => true, 'Content-Security-Policy' => true]
             ));
         }
 
@@ -146,9 +170,10 @@ final class FirewallResponseFactory
      */
     public function challengeRequired(ChallengeRequiredException $challengeRequiredException, Request $request): Response
     {
-        // Non-negotiable. The interstitial embeds per-visitor state — a signed
-        // math answer, a single-use ALTCHA challenge — and a cached copy
-        // served to a second visitor is a challenge nobody can solve.
+        // Non-negotiable. The interstitial embeds per-visitor state — the
+        // math question and an HMAC of its answer, a single-use ALTCHA
+        // challenge — and a cached copy served to a second visitor is a
+        // challenge nobody can solve.
         return new Response(
             $challengeRequiredException->renderInterstitial($request),
             Response::HTTP_OK,

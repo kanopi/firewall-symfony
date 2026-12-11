@@ -314,17 +314,42 @@ Config *loading* is a separate question, and lenient by default — a missing or
 
 ## The blocked response
 
-`blocked_response: plain` *(default)* writes the refusal directly, as
-`text/plain; charset=utf-8` with `X-Content-Type-Options: nosniff` — the same two headers
-the library sends in `block` mode, and for the same reason. The banning message is a
-template over request data (`{{request.header.X-Foo}}` and friends), so it can carry bytes
-the client chose. Escaping is one belt; a content type no browser will parse as markup is
-the other.
+`blocked_response: plain` *(default)* writes the refusal directly, with the headers the
+library sends in `block` mode, for the same reason. The banning message is a template over
+request data (`{{request.header.X-Foo}}` and friends), so it can carry bytes the client
+chose. The library escapes every substitution; the headers are the other belt.
+
+What the body is depends on the library configuration (kanopi/firewall 2.37):
+
+| Library setting | Sent as | Extra header |
+|---|---|---|
+| none *(default)* | `text/plain; charset=utf-8` | — |
+| `global.block_page`, `global.lockdown_page` | `text/html; charset=utf-8`, a complete page | `Content-Security-Policy`, which refuses every script |
+| `global.banning_json: true`, to a client whose first `Accept` preference is JSON | `application/json; charset=utf-8` | — |
+
+Every one also carries `X-Content-Type-Options: nosniff` and the library's uncacheable set
+(`Cache-Control: private, no-store, …`, `Surrogate-Control`, `CDN-Cache-Control`), and a
+lockdown carries `Retry-After`. The bundle sends whatever
+`FirewallBlockedException::getContentType()` says, and the policy is the library's
+`BlockPage::CONTENT_SECURITY_POLICY`.
+
+```yaml
+# config/firewall.yml
+global:
+  block_page:
+    heading: "Access denied"
+    message: "Contact support@example.com and quote {{request.id}}."
+  lockdown_page: true
+  banning_json: true
+```
 
 `blocked_response: http_exception` throws an `HttpException` instead, so your error
 controller renders the status with your own templates. The banning message is dropped —
 an error template is HTML by definition — though the original exception is chained as
-`previous`, so it still reaches your logger.
+`previous`, so it still reaches your logger. **`block_page`, `lockdown_page` and
+`banning_json` don't apply in this mode:** your error page is the block page. Their content
+type and policy are dropped with the body, so the policy can't refuse your error page's
+scripts. The caching headers and `Retry-After` are still sent.
 
 ## What a matched rule can do
 

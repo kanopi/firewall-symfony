@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace Kanopi\FirewallBundle\Tests\Integration;
 
 use Kanopi\Firewall\Logging\LoggingFactory;
+use Kanopi\Firewall\Page\BlockPage;
 use Kanopi\FirewallBundle\Tests\Fixtures\MathChallengeSolver;
 use Monolog\Handler\TestHandler;
 use Monolog\Level;
@@ -80,6 +81,43 @@ final class KernelIntegrationTest extends TestCase
         self::assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
         self::assertSame('no-store', $response->headers->get('Surrogate-Control'));
         self::assertSame('no-store', $response->headers->get('CDN-Cache-Control'));
+    }
+
+    public function testABlockPageIsServedAsHtmlWithTheLibrarysPolicy(): void
+    {
+        // kanopi/firewall 2.37's `global.block_page`, end to end: the
+        // library builds the document in `exception` mode and the bundle
+        // has to send it as what it is.
+        $kernel = $this->boot([
+            'config_files' => [self::CONFIG . 'block.yml'],
+            'settings' => ['global' => ['block_page' => ['heading' => 'Not this time']]],
+        ]);
+
+        $response = $kernel->handle($this->request('/', '203.0.113.5'));
+
+        self::assertSame(403, $response->getStatusCode());
+        self::assertSame('text/html; charset=utf-8', $response->headers->get('Content-Type'));
+        self::assertSame(BlockPage::CONTENT_SECURITY_POLICY, $response->headers->get('Content-Security-Policy'));
+        self::assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+        self::assertSame('no-store', $response->headers->get('CDN-Cache-Control'));
+        self::assertStringContainsString('<html', (string) $response->getContent());
+        self::assertStringContainsString('Not this time', (string) $response->getContent());
+    }
+
+    public function testAnApiClientIsRefusedInJsonWhenAskedFor(): void
+    {
+        $kernel = $this->boot([
+            'config_files' => [self::CONFIG . 'block.yml'],
+            'settings' => ['global' => ['banning_json' => true]],
+        ]);
+
+        $request = $this->request('/', '203.0.113.5');
+        $request->headers->set('Accept', 'application/json');
+        $response = $kernel->handle($request);
+
+        self::assertSame('application/json; charset=utf-8', $response->headers->get('Content-Type'));
+        self::assertFalse($response->headers->has('Content-Security-Policy'));
+        self::assertSame('blocked', json_decode((string) $response->getContent(), true)['error'] ?? null);
     }
 
     public function testAnUnmatchedRequestReachesTheApplication(): void
