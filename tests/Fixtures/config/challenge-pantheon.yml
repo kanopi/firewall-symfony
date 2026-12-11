@@ -1,0 +1,4 @@
+# Includes kanopi/firewall's challenge-pantheon preset (2.39), and nothing else:
+# challenge.provider: altcha and challenge.cookie_name: STYXKEY_fw_challenge_pass.
+configs:
+  - "{presets_dir}/challenge-pantheon.yml"

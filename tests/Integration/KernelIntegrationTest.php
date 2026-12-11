@@ -21,6 +21,7 @@ use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
@@ -231,6 +232,38 @@ final class KernelIntegrationTest extends TestCase
         // The rule declares default_expiration_time: 120, and the library
         // carries that onto the token — so the cookie has to agree.
         self::assertEqualsWithDelta(time() + 120, $cookies[0]->getExpiresTime(), 5.0);
+    }
+
+    public function testThePantheonPresetsCookieNameSurvivesTheBundle(): void
+    {
+        // kanopi/firewall 2.39's `challenge-pantheon` preset names the pass
+        // cookie `STYXKEY_…`, the only kind Pantheon's CDN lets through. The
+        // bundle's own default used to be written over it. `provider: math`
+        // in settings, after the preset, only so the test can solve it.
+        $kernel = $this->boot([
+            'config_files' => [self::CONFIG . 'challenge.yml', self::CONFIG . 'challenge-pantheon.yml'],
+            'settings' => ['challenge' => ['provider' => 'math']],
+        ]);
+
+        $cookie = $this->solveChallenge($kernel);
+
+        self::assertSame('STYXKEY_fw_challenge_pass', $cookie->getName());
+
+        $followUp = $this->request('/gated', '198.51.100.1');
+        $followUp->cookies->set($cookie->getName(), (string) $cookie->getValue());
+
+        self::assertSame('application reached', $kernel->handle($followUp)->getContent(), 'the library reads the same name');
+    }
+
+    public function testAnExplicitCookieNameStillBeatsThePreset(): void
+    {
+        $kernel = $this->boot([
+            'config_files' => [self::CONFIG . 'challenge.yml', self::CONFIG . 'challenge-pantheon.yml'],
+            'settings' => ['challenge' => ['provider' => 'math']],
+            'challenge' => ['cookie_name' => 'STYXKEY_site_pass'],
+        ]);
+
+        self::assertSame('STYXKEY_site_pass', $this->solveChallenge($kernel)->getName());
     }
 
     public function testThePassTokenLetsTheVisitorThrough(): void
@@ -699,6 +732,21 @@ final class KernelIntegrationTest extends TestCase
         $service = $testContainer->get($id);
 
         return $service;
+    }
+
+    /**
+     * Render the interstitial at /gated, solve it, and return the pass cookie.
+     */
+    private function solveChallenge(TestKernel $kernel): Cookie
+    {
+        $interstitial = (string) $kernel->handle($this->request('/gated', '198.51.100.1'))->getContent();
+        $submission = Request::create('/_firewall/challenge', 'POST', MathChallengeSolver::solve($interstitial));
+        $submission->server->set('REMOTE_ADDR', '198.51.100.1');
+        $cookies = $kernel->handle($submission)->headers->getCookies();
+
+        self::assertCount(1, $cookies);
+
+        return $cookies[0];
     }
 
     /**

@@ -67,6 +67,20 @@ final class ChallengeConfigResolverTest extends TestCase
         self::assertSame('/verify', $settings->path);
     }
 
+    public function testAPresetsCookieNameIsTheOneTheBundleSets(): void
+    {
+        // kanopi/firewall 2.39's `challenge-pantheon` preset, included the
+        // way a site includes it. The cookie name has to come from the merge:
+        // Pantheon's CDN strips any cookie not prefixed `STYXKEY_`.
+        $settings = (new ChallengeConfigResolver(
+            [self::CONFIG . 'challenge.yml', self::CONFIG . 'challenge-pantheon.yml'],
+            ['[challenge][path]' => '/_firewall/challenge']
+        ))->resolve();
+
+        self::assertSame('STYXKEY_fw_challenge_pass', $settings->cookieName);
+        self::assertSame('altcha', $settings->provider);
+    }
+
     public function testTheLibraryDefaultsApplyWhenNothingDeclaresAChallenge(): void
     {
         $settings = (new ChallengeConfigResolver([self::CONFIG . 'allow.yml'], []))->resolve();
@@ -74,6 +88,7 @@ final class ChallengeConfigResolverTest extends TestCase
         self::assertSame('', $settings->secret);
         self::assertSame('math', $settings->provider);
         self::assertSame('/_firewall/challenge', $settings->path);
+        self::assertSame('fw_challenge_pass', $settings->cookieName);
     }
 
     public function testAKeyWrittenWithNothingAfterItMeansDisabled(): void

@@ -136,7 +136,7 @@ kanopi_firewall:
         secret: '%env(FIREWALL_CHALLENGE_SECRET)%'
         provider: math
         path: /_firewall/challenge
-        cookie_name: fw_challenge_pass
+        cookie_name: ~      # the YAML's, else fw_challenge_pass
         header_name: X-Firewall-Challenge
         audience: ~
         provider_options: {}
@@ -163,11 +163,14 @@ kanopi_firewall:
         timeout: 300.0
 ```
 
-`secret`, `provider` and `audience` default to `~`, which leaves whatever your
-`firewall.yml` already sets. `path`, `cookie_name` and `header_name` are always written
-down into the library configuration, because the listener and the response factory hold
-them as plain strings and that is only safe if the library cannot be reading different
-ones.
+`secret`, `provider`, `audience` and `cookie_name` default to `~`, which leaves whatever
+your `firewall.yml` and the presets it includes already set. That matters for
+`cookie_name` on Pantheon: kanopi/firewall 2.39's `challenge-pantheon` preset names the
+pass cookie `STYXKEY_fw_challenge_pass`, because Pantheon's CDN strips every cookie
+without that prefix. Set `cookie_name` here only to override the YAML; an empty string
+turns cookie delivery off. `path` and `header_name` are always written down into the
+library configuration, because the listener holds the path as a plain string and that is
+only safe if the library cannot be reading a different one.
 
 `config_files` and `settings` are two inputs to one merge, not alternatives. Files come
 first, then `settings`, then `storage_file`, then `overrides` — so an environment-specific
@@ -619,8 +622,9 @@ bin/console kanopi:firewall:challenge --status=NONCE
 bin/console kanopi:firewall:challenge --restore=NONCE
 ```
 
-The token is the value of the `fw_challenge_pass` cookie (or whatever
-`kanopi_firewall.challenge.cookie_name` says), or of the challenge header. Give exactly one
+The token is the value of the pass cookie (`fw_challenge_pass`, or whatever
+`challenge.cookie_name` says — `STYXKEY_fw_challenge_pass` under the `challenge-pantheon`
+preset), or of the challenge header. Give exactly one
 action; two are refused rather than run in an order nobody chose, and the refusal comes
 before the configuration is written anywhere. The command is handed the *effective*
 configuration, because a pass only decodes against the secret that signed it and that secret
