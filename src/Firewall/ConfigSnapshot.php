@@ -55,6 +55,15 @@ use Kanopi\Firewall\Utility\Config;
  * errors the loader recorded are collected here and surfaced by
  * `kanopi:firewall:status` and the doctor.
  *
+ * Warnings are collected beside them and kept apart, because they are not
+ * failures: the input loaded, just not as it says. A remote list served from
+ * a stale cache is one. A retired file is another — from kanopi/firewall
+ * 2.39 a file carrying `retired:` loads as nothing and says why, which is how
+ * the `logging-pantheon` preset now configures nothing while every site that
+ * includes it keeps starting. Nothing about such a site looks wrong unless
+ * the warning is shown, so `kanopi:firewall:config`, `kanopi:firewall:status`
+ * and the profiler panel show it.
+ *
  * @phpstan-type RuleRow array{
  *     name: string,
  *     plugin: string,
@@ -81,6 +90,13 @@ final class ConfigSnapshot
     private array $errors = [];
 
     /**
+     * Load warnings recorded while producing `$config`.
+     *
+     * @var array<int, string>
+     */
+    private array $warnings = [];
+
+    /**
      * @param array<int, string|array<string, mixed>> $configs
      *   The same config inputs handed to `Firewall::create()`.
      * @param array<string, mixed> $overrides
@@ -103,18 +119,17 @@ final class ConfigSnapshot
             return $this->config;
         }
 
-        // Cleared first, then read: the list is static on the library and
-        // accumulates across every load in the process, so without this the
-        // errors reported would include ones another component caused.
+        // Cleared first, then read: the lists are static on the library and
+        // accumulate across every load in the process, so without this the
+        // errors reported would include ones another component caused. This
+        // clears the warnings too.
         Config::clearLoadErrors();
 
         /** @var array<string, mixed> $config */
         $config = Config::load($this->configs, LibraryOverrides::resolved($this->overrides));
 
-        $this->errors = array_map(
-            static fn (array $error): string => sprintf('%s: %s', $error['file'], $error['message']),
-            Config::getLoadErrors()
-        );
+        $this->errors = self::sentences(Config::getLoadErrors());
+        $this->warnings = self::sentences(Config::getLoadWarnings());
 
         return $this->config = $config;
     }
@@ -130,6 +145,22 @@ final class ConfigSnapshot
         $this->all();
 
         return $this->errors;
+    }
+
+    /**
+     * Inputs that loaded, but not as they say, as sentences.
+     *
+     * A retired file, or a remote list served from a stale cache. The rules
+     * that did load are running; what is missing is what the warning says.
+     *
+     * @return array<int, string>
+     *   Empty when every input loaded as written.
+     */
+    public function loadWarnings(): array
+    {
+        $this->all();
+
+        return $this->warnings;
     }
 
     /**
@@ -321,6 +352,22 @@ final class ConfigSnapshot
             'enabled' => !array_key_exists('enable', $plugin) || (bool) $plugin['enable'],
             'entries' => is_array($entries) ? count($entries) : 0,
         ];
+    }
+
+    /**
+     * The loader's records, one sentence each, naming the file.
+     *
+     * @param array<int, array{file: string, message: string}> $records
+     *   From `Config::getLoadErrors()` or `getLoadWarnings()`.
+     *
+     * @return array<int, string>
+     */
+    private static function sentences(array $records): array
+    {
+        return array_map(
+            static fn (array $record): string => sprintf('%s: %s', $record['file'], $record['message']),
+            $records
+        );
     }
 
     /**

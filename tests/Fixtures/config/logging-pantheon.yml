@@ -1,0 +1,3 @@
+# Includes kanopi/firewall's logging-pantheon preset, retired in 2.39.
+configs:
+  - "{presets_dir}/logging-pantheon.yml"

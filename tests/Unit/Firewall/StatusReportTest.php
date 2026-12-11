@@ -49,6 +49,7 @@ final class StatusReportTest extends TestCase
         self::assertSame(1, $report['rules_enabled']);
         self::assertSame(1, $report['rules_declared']);
         self::assertSame([], $report['config_load_errors']);
+        self::assertSame([], $report['config_load_warnings']);
         self::assertSame(250, $report['listener_priority']);
         self::assertSame('replace', $report['logging_mode']);
     }
@@ -94,6 +95,17 @@ final class StatusReportTest extends TestCase
 
         self::assertCount(1, $this->listAt($report, 'config_load_errors'));
         self::assertStringContainsString('missing.yml', $this->text($report, 'config_load_errors', 0));
+    }
+
+    public function testARetiredIncludeIsOnTheReport(): void
+    {
+        // A warning, not an error: the site started, so this is the one
+        // place a status check would see it.
+        $report = $this->report([self::CONFIG . 'block.yml', self::CONFIG . 'retired.yml'])->toArray();
+
+        self::assertSame([], $report['config_load_errors']);
+        self::assertCount(1, $this->listAt($report, 'config_load_warnings'));
+        self::assertStringContainsString('retired.yml', $this->text($report, 'config_load_warnings', 0));
     }
 
     public function testLockdownWithAnEmptyAllowlistSaysWhatThatMeans(): void

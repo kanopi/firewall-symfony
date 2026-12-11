@@ -148,6 +148,7 @@ return static function (ContainerConfigurator $containerConfigurator): void {
             service('kanopi_firewall.firewall_factory'),
             param('kanopi_firewall.mode'),
             param('kanopi_firewall.profiler.collect_health'),
+            service('kanopi_firewall.config_snapshot'),
         ])
         ->tag('data_collector', [
             'id' => FirewallDataCollector::NAME,

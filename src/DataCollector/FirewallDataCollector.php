@@ -23,6 +23,7 @@ use Kanopi\Firewall\Event\RequestRedirected;
 use Kanopi\Firewall\Event\RequestTarpitted;
 use Kanopi\Firewall\Firewall;
 use Kanopi\FirewallBundle\EventListener\DecisionRecorder;
+use Kanopi\FirewallBundle\Firewall\ConfigSnapshot;
 use Kanopi\FirewallBundle\Firewall\FirewallFactory;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -61,12 +62,17 @@ final class FirewallDataCollector extends DataCollector
      *   which is the mode it would have run in and not the one in force.
      * @param bool $collectHealth
      *   Whether to include the two health lists.
+     * @param ConfigSnapshot|null $configSnapshot
+     *   For the configuration's load warnings: a retired preset that now
+     *   configures nothing, a remote list served from a stale cache. Nothing
+     *   else on the panel would show either. NULL shows none.
      */
     public function __construct(
         private readonly DecisionRecorder $decisionRecorder,
         private readonly FirewallFactory $firewallFactory,
         private readonly string $mode = 'enforce',
-        private readonly bool $collectHealth = true
+        private readonly bool $collectHealth = true,
+        private readonly ?ConfigSnapshot $configSnapshot = null
     ) {
         $this->data = [];
     }
@@ -100,6 +106,10 @@ final class FirewallDataCollector extends DataCollector
             'panic_switch' => null,
             'failed_rules' => [],
             'degraded_backends' => [],
+            // Before the mode is looked at: a retired include configures
+            // nothing whether or not the firewall runs, and the snapshot
+            // loads the configuration without building the firewall.
+            'config_warnings' => $this->configSnapshot?->loadWarnings() ?? [],
             'error' => null,
         ];
 

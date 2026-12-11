@@ -16,7 +16,7 @@
     {% set unhealthy = fw.failed_rules|default([])|length + fw.degraded_backends|default([])|length %}
     {% set colour = verdict in ['blocked', 'challenge failed'] ? 'red'
         : (verdict in ['challenged', 'challenge solved', 'redirected', 'recorded', 'tarpitted', 'tarpit full']
-            or unhealthy > 0 or fw.error|default(null) ? 'yellow' : '') %}
+            or unhealthy > 0 or fw.config_warnings|default([]) is not empty or fw.error|default(null) ? 'yellow' : '') %}
 
     {% set icon %}
         <span class="sf-toolbar-value">{{ verdict }}</span>
@@ -41,6 +41,12 @@
             <div class="sf-toolbar-info-piece">
                 <b>Unhealthy</b>
                 <span>{{ unhealthy }}</span>
+            </div>
+        {% endif %}
+        {% if fw.config_warnings|default([]) is not empty %}
+            <div class="sf-toolbar-info-piece">
+                <b>Config warnings</b>
+                <span>{{ fw.config_warnings|length }}</span>
             </div>
         {% endif %}
     {% endset %}
@@ -85,6 +91,20 @@
             </div>
         {% endif %}
     </div>
+
+    {% if fw.config_warnings|default([]) is not empty %}
+        <div class="status-warning">
+            <p>
+                <strong>The configuration loaded with {{ fw.config_warnings|length }} warning{{ fw.config_warnings|length == 1 ? '' : 's' }}.</strong>
+                The rules that loaded are running; what is missing is what each warning says.
+            </p>
+            <ul>
+                {% for warning in fw.config_warnings %}
+                    <li>{{ warning }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
 
     {% if fw.enforced is same as(false) %}
         <div class="status-warning">

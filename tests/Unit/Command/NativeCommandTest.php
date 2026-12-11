@@ -327,6 +327,36 @@ final class NativeCommandTest extends TestCase
         self::assertSame(1, $tester->execute([]));
     }
 
+    public function testConfigNamesWhatFailedToLoadOnStderr(): void
+    {
+        $tester = $this->tester(new ConfigCommand(new ConfigSnapshot(
+            [self::CONFIG . 'block.yml', self::CONFIG . 'absent.yml'],
+            []
+        )));
+
+        self::assertSame(1, $tester->execute([], ['capture_stderr_separately' => true]));
+        self::assertStringContainsString('Not loaded:', $tester->getErrorOutput());
+        self::assertStringContainsString('absent.yml', $tester->getErrorOutput());
+        self::assertStringNotContainsString('absent.yml', $tester->getDisplay(), 'stdout is the document');
+    }
+
+    public function testConfigNamesARetiredIncludeWithoutFailing(): void
+    {
+        // kanopi/firewall 2.39: a retired preset loads as nothing and says
+        // why. The document is still the whole of what runs, so the exit code
+        // stays 0, and the warning goes to stderr so stdout still parses.
+        $tester = $this->tester(new ConfigCommand(new ConfigSnapshot(
+            [self::CONFIG . 'block.yml', self::CONFIG . 'retired.yml'],
+            []
+        )));
+
+        self::assertSame(0, $tester->execute(['--format' => 'json'], ['capture_stderr_separately' => true]));
+        self::assertNotSame([], $this->decode($tester->getDisplay()));
+        self::assertStringContainsString('Warning:', $tester->getErrorOutput());
+        self::assertStringContainsString('retired.yml', $tester->getErrorOutput());
+        self::assertStringContainsString('Remove the include', $tester->getErrorOutput());
+    }
+
     public function testConfigCanBeReadAsJson(): void
     {
         $tester = $this->tester(new ConfigCommand(new ConfigSnapshot($this->configs, [])));

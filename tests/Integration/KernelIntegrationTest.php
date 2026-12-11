@@ -118,7 +118,9 @@ final class KernelIntegrationTest extends TestCase
 
         self::assertSame('application/json; charset=utf-8', $response->headers->get('Content-Type'));
         self::assertFalse($response->headers->has('Content-Security-Policy'));
-        self::assertSame('blocked', json_decode((string) $response->getContent(), true)['error'] ?? null);
+        $body = json_decode((string) $response->getContent(), true);
+        self::assertIsArray($body);
+        self::assertSame('blocked', $body['error'] ?? null);
     }
 
     public function testAnUnmatchedRequestReachesTheApplication(): void
@@ -337,6 +339,19 @@ final class KernelIntegrationTest extends TestCase
         self::assertSame('marked', $data['verdict']);
         self::assertSame('needs-captcha', $data['mark']);
         self::assertNull($data['enforced'], 'enforcing, so not "observed only"');
+    }
+
+    public function testARetiredIncludeReachesThePanel(): void
+    {
+        $data = $this->panelFor(
+            ['config_files' => [self::CONFIG . 'block.yml', self::CONFIG . 'retired.yml']],
+            $this->request('/', '198.51.100.1')
+        );
+
+        /** @var array<int, string> $warnings */
+        $warnings = $data['config_warnings'];
+        self::assertCount(1, $warnings);
+        self::assertStringContainsString('retired.yml', $warnings[0]);
     }
 
     public function testARecordedRequestReadsAsRecordedInThePanel(): void

@@ -12,8 +12,10 @@ declare(strict_types=1);
 namespace Kanopi\FirewallBundle\Command;
 
 use Kanopi\FirewallBundle\Firewall\ConfigSnapshot;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
+use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
@@ -40,6 +42,16 @@ use Symfony\Component\Console\Output\OutputInterface;
  * purpose. So it is replaced with a marker, and `--show-secrets` is there
  * for the one case that needs it: proving that the value the application
  * resolved is the value you meant.
+ *
+ * ## What did not load is said on stderr
+ *
+ * An input that failed to load, and one that loaded with a warning — a
+ * retired preset that now configures nothing, a remote list served from a
+ * stale cache — are named after the document, on stderr. Not in it: the
+ * document is what a pipeline keeps and diffs, and a line of prose in it
+ * would be a parse error in JSON and a change in YAML. A failure also makes
+ * the exit code non-zero; a warning does not, because the document is still
+ * the whole of what the firewall runs.
  */
 final class ConfigCommand extends AbstractFirewallCommand
 {
@@ -89,6 +101,9 @@ final class ConfigCommand extends AbstractFirewallCommand
                 <comment>kanopi:firewall:status</comment> names the inputs; this shows what they became.
 
                 Secret-looking values are redacted. <comment>--show-secrets</comment> prints them.
+
+                An input that failed to load, or loaded with a warning (a retired preset, a stale
+                remote list), is named on stderr, so stdout stays the document. A failure exits 1.
                 HELP
             );
 
@@ -109,6 +124,16 @@ final class ConfigCommand extends AbstractFirewallCommand
         $config = $this->configSnapshot->all();
 
         $printer->dump((bool) $input->getOption('show-secrets') ? $config : $this->redact($config));
+
+        $errorOutput = $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
+
+        foreach ($this->configSnapshot->loadErrors() as $error) {
+            $errorOutput->writeln('<error>Not loaded:</error> ' . OutputFormatter::escape($error));
+        }
+
+        foreach ($this->configSnapshot->loadWarnings() as $warning) {
+            $errorOutput->writeln('<comment>Warning:</comment> ' . OutputFormatter::escape($warning));
+        }
 
         // Non-zero when the document is not the whole document. A pipeline
         // diffing this against a known-good copy would otherwise treat a

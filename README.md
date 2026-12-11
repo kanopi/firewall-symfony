@@ -537,6 +537,12 @@ option is rejected before it reaches anything, and shell completion works.
 | `kanopi:firewall:rules` | What will be evaluated, in evaluation order | — |
 | `kanopi:firewall:config` | What the merged configuration actually became | An input failed to load |
 
+An input that loaded with a **warning** is shown too, and doesn't fail anything: a retired
+preset such as `logging-pantheon.yml`, which from kanopi/firewall 2.39 loads as nothing and
+says what to use instead, or a remote list served from a stale cache. `status` lists them
+under `config_load_warnings` beside `config_load_errors`, and `config` names each on
+stderr after the document, so stdout stays parseable.
+
 `status` is the one to run first. `health` is the one to point a monitor at: its output is
 a fixed, flat shape a check can key off without parsing sentences. `doctor` is the one to
 gate a deploy on — it reads prose written for a person, and it is the only one that knows
@@ -762,7 +768,9 @@ monolog:
 ## Profiler panel
 
 On by default in debug. It shows the verdict, the rule that produced it, the mode actually
-in force versus the one configured, and whether a panic file is overriding it.
+in force versus the one configured, and whether a panic file is overriding it. A
+configuration that loaded with warnings — a retired preset, a stale remote list — turns the
+toolbar yellow and lists them.
 
 It also shows the two health lists, which are the reason it is worth having:
 

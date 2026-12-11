@@ -1,0 +1,4 @@
+# A retired file (kanopi/firewall 2.39), the way the library retires a preset:
+# nothing but the notice, so an include of it keeps loading and configures
+# nothing.
+retired: "Replaced by block.yml. Remove the include."

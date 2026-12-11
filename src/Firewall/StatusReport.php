@@ -106,6 +106,7 @@ final class StatusReport
                 'rules_declared' => count($rules),
                 'config_inputs' => $this->inputs(),
                 'config_load_errors' => $this->configSnapshot->loadErrors(),
+                'config_load_warnings' => $this->configSnapshot->loadWarnings(),
                 'storage_type' => $this->configSnapshot->storageType(),
                 'lockdown' => $this->lockdown(),
             ],
