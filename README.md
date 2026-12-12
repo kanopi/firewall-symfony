@@ -137,11 +137,12 @@ kanopi_firewall:
         provider: math
         path: /_firewall/challenge
         cookie_name: ~      # the YAML's, else fw_challenge_pass
+        cookie_path: ~      # the YAML's, else /
         header_name: X-Firewall-Challenge
         audience: ~
-        provider_options: {}
+        provider_options: {}   # e.g. { max_attempts: 3 } for math
         cookie:
-            path: /
+            path: ~         # deprecated: use cookie_path
             domain: ~
             secure: true
             http_only: true
@@ -163,14 +164,23 @@ kanopi_firewall:
         timeout: 300.0
 ```
 
-`secret`, `provider`, `audience` and `cookie_name` default to `~`, which leaves whatever
-your `firewall.yml` and the presets it includes already set. That matters for
-`cookie_name` on Pantheon: kanopi/firewall 2.39's `challenge-pantheon` preset names the
+`secret`, `provider`, `audience`, `cookie_name` and `cookie_path` default to `~`, which
+leaves whatever your `firewall.yml` and the presets it includes already set. That matters
+for `cookie_name` on Pantheon: kanopi/firewall 2.39's `challenge-pantheon` preset names the
 pass cookie `STYXKEY_fw_challenge_pass`, because Pantheon's CDN strips every cookie
 without that prefix. Set `cookie_name` here only to override the YAML; an empty string
 turns cookie delivery off. `path` and `header_name` are always written down into the
 library configuration, because the listener holds the path as a plain string and that is
 only safe if the library cannot be reading a different one.
+
+`cookie_path` (kanopi/firewall 2.40) is the path the pass cookie is sent on. The library
+decides it for each pass and the bundle sets the cookie where the library said: the
+configured path, or `/` when the page the visitor is going back to is outside it, with a
+warning in the log naming the page. Without that fallback the pass would never come back
+to that page, and the visitor would be challenged on every request. A path the library
+would refuse (relative, or holding a space, comma or semicolon) fails at `cache:clear`.
+`cookie.path` is deprecated: it set the cookie's path with no fallback. If you set it, it
+is forwarded as `cookie_path` until you rename it; `cookie_path` wins if both are set.
 
 `config_files` and `settings` are two inputs to one merge, not alternatives. Files come
 first, then `settings`, then `storage_file`, then `overrides` — so an environment-specific
@@ -201,12 +211,23 @@ newer ones change what a visitor sees or what the bundle has to do:
 
 Include presets from `firewall.yml` with `configs: ["{presets_dir}/<name>.yml"]`.
 
+Every rule in a shipped preset is named after its file (kanopi/firewall 2.40):
+`ai-crawlers`, `wordpress`, `malicious-requests` and so on. The logged `plugin_name`, the
+metric `rule` label and the rule the profiler panel names say which preset matched instead of `Url`, `VulnerabilityScore` or `RateLimit`.
+Matched traffic is unchanged. Update any dashboard, alert or log query that filters on the
+old values; rows already written keep them. A rule of your own with one of those names now
+draws the library's duplicate-name warning.
+
 - **`challenge-pantheon.yml`** (2.39): sets `challenge.provider: altcha` and
   `challenge.cookie_name: STYXKEY_fw_challenge_pass`, and adds no rules. Pantheon's CDN
   strips every cookie without the `STYXKEY_` prefix, so without it a visitor who solves a
   challenge is challenged again forever. Include it beside `storage-pantheon.yml` if you
   have challenge rules, still set `challenge.secret` from the environment, and leave
   `kanopi_firewall.challenge.cookie_name` unset so the preset's name is the one used.
+  Pantheon's CDN also keys its cache on a `STYXKEY_` cookie's value, so a visitor carrying
+  a pass misses the cache on every page until it expires. Set `challenge.cookie_path`
+  (2.40) to where your challenge rules are, such as `/search`, and the pages outside it
+  stay cached.
 - **`headless-browsers.yml`** (2.39): refuses Lightpanda, HeadlessChrome and PhantomJS by
   user agent, without banning the address. Opt-in.
 - **`honeypot.yml`**: paths no legitimate client fetches (credentials, keys, dumps). A
@@ -505,7 +526,31 @@ error page carries them too.
 303 rather than 302, because the visitor got here by POSTing a solution and a client that
 repeats the POST re-submits one a single-use provider has already burned. The pass cookie
 expires with the token it carries — the TTL is read off the `ChallengeSolved` event, which
-the library announces immediately before it throws.
+the library announces immediately before it throws — and is set on the path
+`ChallengeSolvedException::getCookiePath()` names: `challenge.cookie_path`, or `/` for a
+page outside it (kanopi/firewall 2.40).
+
+### The math question
+
+`math`, the provider when none is set, is a low-friction check, not a CAPTCHA. From
+kanopi/firewall 2.40 a question is **single use** — a solved one can't be posted again or
+handed to other clients — and takes at most **`max_attempts`** answers, right or wrong
+(default 3, at most 20). The answer after that is refused without being checked, so a
+script can no longer post all 17 possible sums against one question. The page fetches a
+new question once its answers run out.
+
+```yaml
+kanopi_firewall:
+    challenge:
+        provider_options:
+            max_attempts: 5      # or provider_options: { math: { max_attempts: 5 } }
+```
+
+A refused answer comes back as a fresh interstitial, and the `ChallengeFailed` event (and
+the profiler panel) says why: `invalid_solution`, `solution_already_used`,
+`too_many_attempts` or `unknown_provider`. Each answer and each solve writes a storage
+record that lives at most five minutes. With `InMemoryStorage` across several workers the
+cap applies per worker, which is one more reason the doctor warns about in-memory storage.
 
 ### Per-rule challenge providers
 
@@ -614,7 +659,9 @@ nothing: a mode that acts on no verdict, a configuration that declared no rules,
 that failed to load, a listener priority below the router, a route squatting the challenge
 path, an unasserted proxy posture, in-memory storage, `fail_open`, logging that is off,
 sub-requests evaluated twice, and scripts that are not where the bundle looks. The
-integration half runs first on purpose: a firewall whose listener never runs is in perfect
+integration half prints a **NOTICE** for something that is fine today but changes in a
+later release (kanopi/firewall 2.40); it is counted when there is one and never fails the
+command. The integration half runs first on purpose: a firewall whose listener never runs is in perfect
 health and completely ineffective, so you should read about the wiring before reading a
 clean bill of health about the rules. `--integration-only` needs no readable configuration
 at all, which is what makes it usable on the deployment that is broken.
@@ -713,8 +760,8 @@ The wrappers take the scripts' own `--json`, because their output *is* the scrip
 `--quiet` is the one rename: Symfony Console owns it, so the scripts' flag is spelled
 `--quiet-output`.
 
-Exit codes are the library's, and they are the same across every command here: **0** fine
-or warnings only, **1** something configured is not happening or the action was refused,
+Exit codes are the library's, and they are the same across every command here: **0** fine,
+notices or warnings only, **1** something configured is not happening or the action was refused,
 **2** the configuration could not be read or the arguments made no sense, **3** changes are
 pending (`migrate --dry-run` only, so a deploy can gate on it).
 
@@ -723,6 +770,11 @@ allowed, **1** blocked, **2** challenged, **3** redirected, **64** the configura
 not be read or the arguments made no sense, **70** the evaluation failed unexpectedly. A
 check with no configuration exits 64 too, rather than the 2 the other commands use, so a
 CI gate asserting that a URL is challenged can't pass on an application with no rules.
+`--lint` takes no request and exits **1** only on an error. From kanopi/firewall 2.40 it
+gives a `notice` for each challenge rule a redirect rule can also match, because a later
+release will run redirect rules first; a notice never changes the exit code, and the
+`--json` `summary` gains a `notice` count beside `ok`, `warning` and `error`, as
+`kanopi:firewall:doctor --json`'s library document does.
 
 `kanopi:firewall:doctor --json` emits *two* documents — the integration findings, then
 whatever the script writes. They cannot be merged: the second half comes from another
@@ -872,7 +924,7 @@ degrade to a sensible default when nothing was recorded.
 
 ## Requirements
 
-PHP 8.1–8.5 and `kanopi/firewall ^2.39`. 2.26 is what brings the response actions above and the challenge fix below; 2.30 adds the tarpit, whose decisions the profiler panel reports; 2.33 is where a block list can say its answers are incomplete, which the native block commands pass on, and where the firewall's own YAML can name trusted proxies, which `kanopi:firewall:doctor` recognises; 2.34.1 publishes the cache headers every response above is sent with, while 2.35 makes sure every install has the off-site redirect fix and the normalised paths; 2.37 is where a block can be an HTML page or JSON and says which, so the bundle can send it as what it is; and 2.39 stops the math challenge sending its answer to the client, closes a concurrent ALTCHA replay, and ships the `challenge-pantheon` preset. Reverse-DNS providers (2.38) need PHP's `curl` extension; nothing else does:
+PHP 8.1–8.5 and `kanopi/firewall ^2.40`. 2.26 is what brings the response actions above and the challenge fix below; 2.30 adds the tarpit, whose decisions the profiler panel reports; 2.33 is where a block list can say its answers are incomplete, which the native block commands pass on, and where the firewall's own YAML can name trusted proxies, which `kanopi:firewall:doctor` recognises; 2.34.1 publishes the cache headers every response above is sent with, while 2.35 makes sure every install has the off-site redirect fix and the normalised paths; 2.37 is where a block can be an HTML page or JSON and says which, so the bundle can send it as what it is; 2.39 stops the math challenge sending its answer to the client, closes a concurrent ALTCHA replay, and ships the `challenge-pantheon` preset; and 2.40 is where the pass cookie can be scoped with `challenge.cookie_path`, a math question becomes single use with an answer cap, and a diagnosis can be a `notice`. Reverse-DNS providers (2.38) need PHP's `curl` extension; nothing else does:
 
 | Symfony | Supported | Tested in CI | Notes |
 |---|---|---|---|

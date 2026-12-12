@@ -8,6 +8,76 @@ All notable changes to this project are documented here. The format follows
 
 Nothing yet.
 
+## [1.5.0] — 2026-12-11
+
+### Fixed
+
+- **`challenge.cookie_path` was ignored: the pass cookie was always set on the bundle's own
+  path** (#31). kanopi/firewall 2.40 scopes the pass cookie with `challenge.cookie_path`,
+  so on Pantheon, whose CDN keys its cache on the `STYXKEY_` cookie, pages outside the path
+  stay cached for a visitor who passed a challenge. When the challenged page is outside the
+  path the library falls back to `/` and warns, rather than hand out a pass that never
+  comes back to that page. The bundle set the cookie with
+  `kanopi_firewall.challenge.cookie.path` and never asked, so the YAML setting did nothing,
+  and the bundle key scoped the cookie with no fallback. The cookie is now set on
+  `ChallengeSolvedException::getCookiePath()`.
+- **`kanopi:firewall:doctor` printed a `notice` finding as `OK` and didn't count it** (#32).
+  kanopi/firewall 2.40 adds the status for something that works today and changes in a
+  later release. The integration half now labels it `NOTICE` and counts it with the
+  library's `Doctor::tally()`, adding `N notice` to the summary line only when there is
+  one. A notice never changes the exit code. No integration check returns one yet.
+
+### Added
+
+- **`kanopi_firewall.challenge.cookie_path`** (#31). `~` by default, which leaves the
+  YAML's `challenge.cookie_path` (`/` unless set), and written as an override only when
+  set, like `cookie_name`. A path the library would refuse fails at `cache:clear` instead
+  of on the first request.
+- Kernel tests that a solved math question can't be replayed and that the right answer
+  after `max_attempts` wrong ones is refused with `too_many_attempts` and a new question
+  (#33).
+- README and QUICKSTART (#34): `cookie_path` and the Pantheon cache trade-off, the math
+  question's single use and `max_attempts`, the `too_many_attempts` reason, preset rule
+  names, `notice` in the doctor and in `kanopi:firewall:check --lint`, and requirements.
+
+### Changed
+
+- `kanopi/firewall` requires `^2.40`, up from `^2.39` (#33). 2.40 for
+  `ChallengeSolvedException::getCookiePath()`, `Firewall::challengeCookiePath()` and
+  `Diagnosis::NOTICE`. It also makes a math question single use and caps it at
+  `max_attempts` answers, so a script can no longer post all 17 sums against one question
+  or pass on someone else's solve. 2.39.1 stops a replayed challenge solution aborting the
+  host's open transaction on PostgreSQL. PHP and Symfony ranges are unchanged.
+
+### Deprecated
+
+- `kanopi_firewall.challenge.cookie.path`, for `challenge.cookie_path` (#31). It now
+  defaults to `~`. Set, it is forwarded to the library as `cookie_path` when that is unset,
+  so it keeps its scope and gains the `/` fallback, and it raises a deprecation.
+
+### Upgrading
+
+1. **If you set `kanopi_firewall.challenge.cookie.path`,** rename it to
+   `challenge.cookie_path`. Until you do, it is forwarded with a deprecation. A visitor
+   challenged on a page outside it now gets a pass for `/`, with a warning in the log,
+   instead of a pass that never came back to that page.
+2. **On Pantheon with challenge rules,** consider setting `challenge.cookie_path` to where
+   those rules are, such as `/search`, so a visitor carrying a pass still gets cached pages
+   elsewhere. kanopi/firewall's `docs/how-to/hosting.md` sets out the trade-off.
+3. **Update dashboards, alerts and log queries that filter on `plugin_name` or the metric
+   `rule` label** `Url`, `VulnerabilityScore` or `RateLimit` for shipped presets. Those
+   rules are now named after their preset file (`wordpress`, `ai-crawlers`, …); rows
+   already written keep the old values. A site rule with one of those names now draws the
+   duplicate-name warning.
+4. **Expect each math interstitial rendered before the deploy to be refused once,** and
+   during a rolling deploy, each one rendered by the other version. The visitor gets a new
+   question. Math now writes a storage record per answer and per solve, each kept at most
+   five minutes; with `InMemoryStorage` across several workers, `max_attempts` applies per
+   worker.
+5. **If you parse `--json` from `kanopi:firewall:check --lint` or
+   `kanopi:firewall:doctor`,** a finding's `status` can now be `notice`, and the library's
+   `summary` has a `notice` count. Notices never change an exit code.
+
 ## [1.4.0] — 2026-12-11
 
 ### Fixed
@@ -361,7 +431,8 @@ Nothing yet.
   line — while analysing clean on 7.4 and 8.1, which is why nobody would have noticed
   without a Symfony axis in CI.
 
-[Unreleased]: https://github.com/kanopi/firewall-symfony/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/kanopi/firewall-symfony/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/kanopi/firewall-symfony/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/kanopi/firewall-symfony/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/kanopi/firewall-symfony/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/kanopi/firewall-symfony/compare/v1.1.0...v1.2.0
