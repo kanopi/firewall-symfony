@@ -270,6 +270,50 @@ final class KernelIntegrationTest extends TestCase
         self::assertSame('STYXKEY_site_pass', $this->solveChallenge($kernel)->getName());
     }
 
+    /**
+     * @return iterable<string, array{0: array<string, mixed>}>
+     */
+    public static function provideCookiePathConfigs(): iterable
+    {
+        yield 'bundle config' => [['challenge' => ['cookie_path' => '/gated']]];
+        yield 'the YAML' => [['settings' => ['challenge' => ['cookie_path' => '/gated']]]];
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     *   Bundle config on top of the challenge fixture.
+     */
+    #[DataProvider('provideCookiePathConfigs')]
+    public function testThePassCookieIsScopedToTheCookiePath(array $config): void
+    {
+        // kanopi/firewall 2.40's `challenge.cookie_path`: on Pantheon a pass
+        // sent with every page misses the CDN cache on every page, because the
+        // cache is keyed on the STYXKEY_ cookie's value.
+        $kernel = $this->boot(['config_files' => [self::CONFIG . 'challenge.yml']] + $config);
+
+        $cookie = $this->solveChallenge($kernel);
+
+        self::assertSame('/gated', $cookie->getPath());
+
+        $followUp = $this->request('/gated', '198.51.100.1');
+        $followUp->cookies->set($cookie->getName(), (string) $cookie->getValue());
+
+        self::assertSame('application reached', $kernel->handle($followUp)->getContent());
+    }
+
+    public function testAPassEarnedOutsideTheCookiePathIsSetForTheWholeSite(): void
+    {
+        // A pass scoped to /search never comes back to /gated, so the visitor
+        // would be challenged on every request. The library falls back to `/`
+        // and warns; the bundle has to set the cookie where the library said.
+        $kernel = $this->boot([
+            'config_files' => [self::CONFIG . 'challenge.yml'],
+            'challenge' => ['cookie_path' => '/search'],
+        ]);
+
+        self::assertSame('/', $this->solveChallenge($kernel)->getPath());
+    }
+
     public function testThePassTokenLetsTheVisitorThrough(): void
     {
         $kernel = $this->boot(['config_files' => [self::CONFIG . 'challenge.yml']]);

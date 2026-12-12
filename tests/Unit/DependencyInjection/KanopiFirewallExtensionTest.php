@@ -143,6 +143,77 @@ final class KanopiFirewallExtensionTest extends TestCase
         self::assertSame($name, $overrides['[challenge][cookie_name]']);
     }
 
+    public function testAnUnsetCookiePathLeavesTheYamlAlone(): void
+    {
+        // kanopi/firewall 2.40's `challenge.cookie_path` may be set in the
+        // YAML; a bundle default written down would beat it.
+        self::assertArrayNotHasKey('[challenge][cookie_path]', $this->overrides($this->load([])));
+    }
+
+    public function testASetCookiePathIsWrittenDown(): void
+    {
+        $overrides = $this->overrides($this->load(['challenge' => ['cookie_path' => '/search']]));
+
+        self::assertSame('/search', $overrides['[challenge][cookie_path]']);
+    }
+
+    public function testTheDeprecatedCookiePathIsForwardedAsCookiePath(): void
+    {
+        // It used to scope the cookie in the bundle with no fallback. Now the
+        // library scopes it, and falls back to `/` for a page outside it.
+        $deprecations = [];
+        set_error_handler(static function (int $level, string $message) use (&$deprecations): bool {
+            $deprecations[] = $message;
+
+            return true;
+        }, E_USER_DEPRECATED);
+
+        try {
+            $overrides = $this->overrides($this->load(['challenge' => ['cookie' => ['path' => '/search']]]));
+        } finally {
+            restore_error_handler();
+        }
+
+        self::assertSame('/search', $overrides['[challenge][cookie_path]']);
+        self::assertCount(1, $deprecations);
+        self::assertStringContainsString('kanopi_firewall.challenge.cookie_path', $deprecations[0]);
+    }
+
+    public function testCookiePathBeatsTheDeprecatedOne(): void
+    {
+        $overrides = $this->overrides(@$this->load([
+            'challenge' => ['cookie_path' => '/search', 'cookie' => ['path' => '/elsewhere']],
+        ]));
+
+        self::assertSame('/search', $overrides['[challenge][cookie_path]']);
+    }
+
+    /**
+     * @return iterable<string, array{0: array<string, mixed>}>
+     */
+    public static function provideInvalidCookiePaths(): iterable
+    {
+        yield 'relative' => [['cookie_path' => 'search']];
+        yield 'a semicolon' => [['cookie_path' => '/search;x']];
+        yield 'a space' => [['cookie_path' => '/my search']];
+        yield 'the deprecated key' => [['cookie' => ['path' => 'search']]];
+    }
+
+    /**
+     * @param array<string, mixed> $challenge
+     *   The `challenge` block.
+     */
+    #[DataProvider('provideInvalidCookiePaths')]
+    public function testACookiePathTheLibraryWouldRefuseIsRefusedAtBuild(array $challenge): void
+    {
+        // At `cache:clear`, rather than as a startup failure on the first
+        // request: the library refuses these in `Firewall::create()`.
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessageMatches('/must start with "\/"/');
+
+        @$this->load(['challenge' => $challenge]);
+    }
+
     public function testUnsetChallengeKeysLeaveTheYamlAlone(): void
     {
         // Pointing at an existing firewall.yml is the main reason to use a

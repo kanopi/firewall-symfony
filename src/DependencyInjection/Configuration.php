@@ -11,6 +11,8 @@ declare(strict_types=1);
 
 namespace Kanopi\FirewallBundle\DependencyInjection;
 
+use Kanopi\Firewall\Exception\ConfigurationException;
+use Kanopi\Firewall\Firewall;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
@@ -19,7 +21,7 @@ use Symfony\Component\Config\Definition\ConfigurationInterface;
  * Semantic configuration for the `kanopi_firewall` bundle.
  *
  * @phpstan-type CookieOptions array{
- *     path: string,
+ *     path: string|null,
  *     domain: string|null,
  *     secure: bool,
  *     http_only: bool,
@@ -40,6 +42,7 @@ use Symfony\Component\Config\Definition\ConfigurationInterface;
  *         provider: string|null,
  *         path: string,
  *         cookie_name: string|null,
+ *         cookie_path: string|null,
  *         header_name: string,
  *         audience: string|null,
  *         provider_options: array<string, mixed>,
@@ -128,6 +131,12 @@ final class Configuration implements ConfigurationInterface
      * every IP allowlist is one forged `X-Forwarded-For` away from useless.
      */
     public const DEFAULT_PRIORITY = 250;
+
+    /**
+     * What a refused `cookie_path` is told. `%s` is the value.
+     */
+    private const COOKIE_PATH_INVALID = 'The pass cookie path must start with "/" and hold no spaces, commas or '
+        . 'semicolons, such as "/search". Leave it unset for "/", the whole site. Got %s.';
 
     /**
      * {@inheritdoc}
@@ -300,6 +309,21 @@ final class Configuration implements ConfigurationInterface
                 . 'such as challenge-pantheon sets one). Empty string disables cookie delivery.'
             );
 
+        // No default, for the same reason as `cookie_name`: written down, it
+        // would beat a `challenge.cookie_path` the YAML set. The library
+        // decides the path for each pass (kanopi/firewall 2.40), falling back
+        // to `/` when the challenged page is outside it, and the response
+        // factory sets the cookie with what it decided.
+        $children->scalarNode('cookie_path')
+            ->defaultNull()
+            ->info(
+                'Path the pass cookie is sent on, such as /search. Null leaves the YAML value (/ unless set). '
+                . 'A pass earned on a page outside it is set for / instead, with a warning.'
+            )
+            ->validate()
+                ->ifTrue(static fn(mixed $value): bool => $value !== null && !self::isCookiePath($value))
+                ->thenInvalid(self::COOKIE_PATH_INVALID);
+
         $children->scalarNode('header_name')
             ->defaultValue('X-Firewall-Challenge')
             ->info('Header an SPA sends instead of the cookie. Empty string disables that path.');
@@ -321,7 +345,20 @@ final class Configuration implements ConfigurationInterface
         $cookie->addDefaultsIfNotSet();
         $cookie->info('Attributes for the pass-token cookie. Defaults mirror what the library sets itself.');
         $cookieChildren = $cookie->children();
-        $cookieChildren->scalarNode('path')->defaultValue('/');
+        // Deprecated for `cookie_path`, which the library knows about. This
+        // one scoped the cookie with no fallback, so a visitor challenged
+        // outside it got a pass that never came back and was challenged on
+        // every request. Still honoured, by being forwarded as `cookie_path`.
+        $cookieChildren->scalarNode('path')
+            ->defaultNull()
+            ->setDeprecated(
+                'kanopi/firewall-symfony',
+                '1.5',
+                'The "%path%.%node%" option is deprecated, use "kanopi_firewall.challenge.cookie_path" instead.'
+            )
+            ->validate()
+                ->ifTrue(static fn(mixed $value): bool => $value !== null && !self::isCookiePath($value))
+                ->thenInvalid(self::COOKIE_PATH_INVALID);
         $cookieChildren->scalarNode('domain')->defaultNull();
         $cookieChildren->booleanNode('secure')
             ->defaultTrue()
@@ -330,6 +367,24 @@ final class Configuration implements ConfigurationInterface
         $cookieChildren->enumNode('same_site')->values(['lax', 'strict', 'none'])->defaultValue('strict');
 
         return $node;
+    }
+
+    /**
+     * Whether the library would accept this as `challenge.cookie_path`.
+     *
+     * Asked of the library rather than copied from it, so a path refused
+     * here is exactly one `Firewall::create()` would refuse — at
+     * `cache:clear`, rather than as a startup failure on the first request.
+     */
+    private static function isCookiePath(mixed $value): bool
+    {
+        try {
+            Firewall::challengeCookiePath($value);
+        } catch (ConfigurationException) {
+            return false;
+        }
+
+        return true;
     }
 
     /**
