@@ -16,11 +16,15 @@ use PHPUnit\Framework\Assert;
 /**
  * Answers the math interstitial the way a visitor would.
  *
- * The provider signs `answer|expiry` into a hidden field and prints the sum
- * in the page, so a valid solution cannot be constructed — it has to be read
- * out of a real rendered challenge. Which makes this the only way to test
- * the round trip end to end, and the reason it is shared rather than written
- * twice.
+ * The provider prints the sum in the page and signs the answer, the expiry
+ * and a per-render salt into a hidden field without the answer in it, so a
+ * valid solution cannot be constructed — it has to be read out of a real
+ * rendered challenge. Which makes this the only way to test the round trip
+ * end to end, and the reason it is shared rather than written twice.
+ *
+ * From kanopi/firewall 2.40 a solution is single use and a question takes
+ * `max_attempts` answers (kanopi/firewall#511), so solve a fresh render for
+ * each submission that should pass.
  */
 final class MathChallengeSolver
 {
