@@ -177,7 +177,7 @@ final class FirewallRequestListener
                 // First, because it is the narrowest and the only one
                 // carrying a token.
                 $firewallException instanceof ChallengeSolvedException
-                    => $this->responseFactory->challengeSolved($firewallException),
+                    => $this->responseFactory->challengeSolved($firewallException, $request),
                 // The exception deliberately does not say whether this is a
                 // first challenge or a rejected answer — telling a bot which
                 // would be free information — so the same interstitial serves

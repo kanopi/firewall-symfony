@@ -329,6 +329,39 @@ final class KernelIntegrationTest extends TestCase
         self::assertSame('application reached', $kernel->handle($followUp)->getContent());
     }
 
+    public function testTheInterstitialsOwnSubmissionGetsTheTokenAsJson(): void
+    {
+        // The interstitial posts with fetch() and Accept: application/json, and
+        // reads the token and the destination from the body. Given a 303 it
+        // followed it, failed to parse the page and showed "Incorrect answer"
+        // to a visitor who was right (#36).
+        $kernel = $this->boot(['config_files' => [self::CONFIG . 'challenge.yml']]);
+
+        $interstitial = (string) $kernel->handle($this->request('/gated', '198.51.100.1'))->getContent();
+        $submission = $this->submission(MathChallengeSolver::solve($interstitial));
+        $submission->headers->set('Accept', 'application/json');
+
+        $response = $kernel->handle($submission);
+
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+        self::assertStringStartsWith('application/json', (string) $response->headers->get('Content-Type'));
+
+        $body = json_decode((string) $response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertIsArray($body);
+        self::assertSame('/gated', $body['redirect']);
+        self::assertIsString($body['token']);
+
+        $cookies = $response->headers->getCookies();
+        self::assertCount(1, $cookies);
+        self::assertSame($body['token'], $cookies[0]->getValue(), 'the cookie still carries the pass');
+
+        // And the pass works.
+        $next = $this->request('/gated', '198.51.100.1');
+        $next->cookies->set('fw_challenge_pass', $body['token']);
+        self::assertSame(Response::HTTP_OK, $kernel->handle($next)->getStatusCode());
+        self::assertStringNotContainsString('challenge_state', (string) $kernel->handle($next)->getContent());
+    }
+
     public function testASolvedMathQuestionCannotBeReplayed(): void
     {
         // kanopi/firewall 2.40 spends a solved math state (kanopi/firewall#511).
