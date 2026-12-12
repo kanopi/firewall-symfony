@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace Kanopi\FirewallBundle\Command;
 
 use Kanopi\Firewall\Diagnostics\Diagnosis;
+use Kanopi\Firewall\Diagnostics\Doctor;
 use Kanopi\FirewallBundle\Diagnostics\IntegrationDoctor;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -82,7 +83,7 @@ final class DoctorCommand extends AbstractScriptCommand
                 . 'reached, every file readable'
             )
             ->addOption('json', null, InputOption::VALUE_NONE, 'Machine-readable output. Emits two documents — see --help')
-            ->addOption('quiet-checks', null, InputOption::VALUE_NONE, 'Only show warnings and errors')
+            ->addOption('quiet-checks', null, InputOption::VALUE_NONE, 'Only show notices, warnings and errors')
             ->addOption(
                 'integration-only',
                 null,
@@ -199,17 +200,19 @@ final class DoctorCommand extends AbstractScriptCommand
             $symfonyStyle->writeln(' <fg=green>Nothing to report.</>');
         }
 
-        $tally = array_count_values(array_map(
-            static fn (Diagnosis $diagnosis): string => $diagnosis->status,
-            $findings
-        ));
+        // The library's own tally, so a status it adds is counted rather
+        // than dropped. `notice` (kanopi/firewall 2.40) is shown only when
+        // there is one, as `firewall-check --lint` does, so the line most
+        // runs print is unchanged.
+        $tally = Doctor::tally($findings);
 
         $symfonyStyle->newLine();
         $symfonyStyle->writeln(sprintf(
-            ' <fg=green>%d ok</>, <fg=yellow>%d warning</>, <fg=red>%d error</>',
-            $tally[Diagnosis::OK] ?? 0,
-            $tally[Diagnosis::WARNING] ?? 0,
-            $tally[Diagnosis::ERROR] ?? 0
+            ' <fg=green>%d ok</>, %s<fg=yellow>%d warning</>, <fg=red>%d error</>',
+            $tally[Diagnosis::OK],
+            $tally[Diagnosis::NOTICE] > 0 ? sprintf('<fg=cyan>%d notice</>, ', $tally[Diagnosis::NOTICE]) : '',
+            $tally[Diagnosis::WARNING],
+            $tally[Diagnosis::ERROR]
         ));
     }
 
@@ -221,6 +224,9 @@ final class DoctorCommand extends AbstractScriptCommand
         $label = match ($diagnosis->status) {
             Diagnosis::ERROR => '<fg=red;options=bold>ERROR</>',
             Diagnosis::WARNING => '<fg=yellow;options=bold>WARN</>',
+            // Nothing wrong today, something changes in a later release
+            // (kanopi/firewall 2.40). Never an exit code; see hasError().
+            Diagnosis::NOTICE => '<fg=cyan;options=bold>NOTICE</>',
             default => '<fg=green>OK</>',
         };
 
