@@ -108,14 +108,39 @@ final class KanopiFirewallExtensionTest extends TestCase
 
     public function testTheChallengeKeysTheBundleActsOnAreAlwaysWrittenDown(): void
     {
-        // The listener and the response factory hold these as plain
-        // strings; that is only safe because the library cannot be reading
-        // different ones.
+        // The listener holds the path as a plain string; that is only safe
+        // because the library cannot be reading a different one.
         $overrides = $this->overrides($this->load([]));
 
         self::assertSame('/_firewall/challenge', $overrides['[challenge][path]']);
-        self::assertSame('fw_challenge_pass', $overrides['[challenge][cookie_name]']);
         self::assertSame('X-Firewall-Challenge', $overrides['[challenge][header_name]']);
+    }
+
+    public function testAnUnsetCookieNameLeavesThePresetsName(): void
+    {
+        // A default written down as an override beat the `STYXKEY_` name
+        // kanopi/firewall 2.39's `challenge-pantheon` preset sets, and
+        // Pantheon's CDN strips every other cookie, so every solved
+        // challenge was asked again.
+        self::assertArrayNotHasKey('[challenge][cookie_name]', $this->overrides($this->load([])));
+    }
+
+    /**
+     * @return iterable<string, array{0: string}>
+     */
+    public static function provideCookieNames(): iterable
+    {
+        yield 'a name' => ['site_pass'];
+        // Empty is how cookie delivery is turned off, so it is an answer.
+        yield 'empty' => [''];
+    }
+
+    #[DataProvider('provideCookieNames')]
+    public function testASetCookieNameIsWrittenDown(string $name): void
+    {
+        $overrides = $this->overrides($this->load(['challenge' => ['cookie_name' => $name]]));
+
+        self::assertSame($name, $overrides['[challenge][cookie_name]']);
     }
 
     public function testUnsetChallengeKeysLeaveTheYamlAlone(): void

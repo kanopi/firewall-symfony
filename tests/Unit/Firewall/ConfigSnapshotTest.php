@@ -189,7 +189,32 @@ final class ConfigSnapshotTest extends TestCase
 
     public function testNothingIsReportedWhenEverythingLoaded(): void
     {
-        self::assertSame([], (new ConfigSnapshot([self::CONFIG . 'block.yml'], []))->loadErrors());
+        $snapshot = new ConfigSnapshot([self::CONFIG . 'block.yml'], []);
+
+        self::assertSame([], $snapshot->loadErrors());
+        self::assertSame([], $snapshot->loadWarnings());
+    }
+
+    public function testARetiredFileIsAWarningAndNotAnError(): void
+    {
+        // kanopi/firewall 2.39: a file carrying `retired:` loads as nothing
+        // and says why. The site keeps starting, so nothing looks wrong
+        // unless the warning is shown.
+        $snapshot = new ConfigSnapshot([self::CONFIG . 'block.yml', self::CONFIG . 'retired.yml'], []);
+
+        self::assertSame([], $snapshot->loadErrors());
+        self::assertCount(1, $snapshot->loadWarnings());
+        self::assertStringContainsString('retired.yml', $snapshot->loadWarnings()[0]);
+        self::assertStringContainsString('Remove the include', $snapshot->loadWarnings()[0]);
+        self::assertSame(['test-block-ip'], array_column($snapshot->rules(), 'name'), 'the rules that loaded run');
+    }
+
+    public function testTheRetiredLoggingPantheonPresetIsNamed(): void
+    {
+        $snapshot = new ConfigSnapshot([self::CONFIG . 'logging-pantheon.yml'], []);
+
+        self::assertCount(1, $snapshot->loadWarnings());
+        self::assertStringContainsString('logging-pantheon.yml', $snapshot->loadWarnings()[0]);
     }
 
     public function testTheStorageTypeAndLibraryModeAreReadFromTheMerge(): void

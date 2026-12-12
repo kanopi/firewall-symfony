@@ -225,9 +225,12 @@ A rule always supplies a status — `metadata.status_code`, defaulting to 400 �
 shipped presets. What it *does* govern is a request refused by the durable block list,
 where no rule was involved. Both were verified by watching the status change.
 
-Prefer your own error page? `kanopi_firewall.blocked_response: http_exception` hands the
-refusal to Symfony's error controller, which renders your `error.html.twig` instead of the
-plain banning message.
+Want a styled page rather than one line of text? `global.block_page: true` in
+`firewall.yml` (or a map of `heading`, `message`, `lang`, `styles`…) serves the refusal as
+an HTML page, and `global.banning_json: true` answers API clients in JSON. Prefer your own
+error page? `kanopi_firewall.blocked_response: http_exception` hands the refusal to
+Symfony's error controller, which renders your `error.html.twig` instead; `block_page` and
+`banning_json` don't apply there.
 
 ## 8. Wire it into your deploy
 

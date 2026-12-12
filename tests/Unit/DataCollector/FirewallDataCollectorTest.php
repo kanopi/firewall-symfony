@@ -24,6 +24,7 @@ use Kanopi\Firewall\Event\RequestTarpitted;
 use Kanopi\Firewall\Plugins\PluginInterface;
 use Kanopi\FirewallBundle\DataCollector\FirewallDataCollector;
 use Kanopi\FirewallBundle\EventListener\DecisionRecorder;
+use Kanopi\FirewallBundle\Firewall\ConfigSnapshot;
 use Kanopi\FirewallBundle\Firewall\FirewallFactory;
 use Kanopi\FirewallBundle\Firewall\LoggerBridge;
 use Kanopi\FirewallBundle\Firewall\ProxyPosture;
@@ -48,6 +49,40 @@ final class FirewallDataCollectorTest extends TestCase
 
         self::assertSame('kanopi_firewall', $collector->getName());
         self::assertSame([], $collector->getData());
+    }
+
+    public function testARetiredIncludeIsOnThePanelWhateverTheMode(): void
+    {
+        // A retired preset configures nothing whether or not the firewall
+        // runs, so the warning is collected before the mode is looked at.
+        $configs = [self::CONFIG . 'allow.yml', self::CONFIG . 'retired.yml'];
+
+        foreach (['enforce', 'disabled'] as $mode) {
+            $collector = new FirewallDataCollector(
+                new DecisionRecorder(),
+                new FirewallFactory(
+                    $configs,
+                    ['[global][mode]' => 'exception'],
+                    new ProxyPosture(false),
+                    new LoggerBridge('off'),
+                    'fail_closed'
+                ),
+                $mode,
+                true,
+                new ConfigSnapshot($configs, [])
+            );
+            $collector->collect(Request::create('/'), new Response());
+
+            /** @var array<int, string> $warnings */
+            $warnings = $collector->getData()['config_warnings'];
+            self::assertCount(1, $warnings, $mode);
+            self::assertStringContainsString('retired.yml', $warnings[0], $mode);
+        }
+    }
+
+    public function testNoSnapshotMeansNoWarnings(): void
+    {
+        self::assertSame([], $this->collect(new DecisionRecorder())['config_warnings']);
     }
 
     #[DataProvider('provideVerdicts')]

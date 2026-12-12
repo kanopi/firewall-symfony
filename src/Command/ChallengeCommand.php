@@ -93,7 +93,7 @@ final class ChallengeCommand extends AbstractScriptCommand
                   <info>%command.full_name% --restore=NONCE</info>                       accept it again
 
                 Give exactly one action. The pass token is the value of the
-                <comment>kanopi_firewall.challenge.cookie_name</comment> cookie, or of the
+                <comment>challenge.cookie_name</comment> cookie, or of the
                 <comment>kanopi_firewall.challenge.header_name</comment> header.
 
                 A revocation lasts until the pass would have expired anyway, and is only consulted

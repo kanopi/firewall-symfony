@@ -39,7 +39,7 @@ use Symfony\Component\Config\Definition\ConfigurationInterface;
  *         secret: string|null,
  *         provider: string|null,
  *         path: string,
- *         cookie_name: string,
+ *         cookie_name: string|null,
  *         header_name: string,
  *         audience: string|null,
  *         provider_options: array<string, mixed>,
@@ -286,9 +286,19 @@ final class Configuration implements ConfigurationInterface
             ->cannotBeEmpty()
             ->info('Where the interstitial POSTs. Must not be a route — see Configuration::DEFAULT_PRIORITY.');
 
+        // No default, unlike `path` and `header_name`. A default here was
+        // written down as an override, and overrides beat every config input,
+        // so it replaced the `STYXKEY_` name kanopi/firewall 2.39's
+        // `challenge-pantheon` preset sets — and Pantheon's CDN strips any
+        // other cookie, so every visitor who solved a challenge was
+        // challenged again. Unset, the YAML and its presets decide, and the
+        // library's own default is `fw_challenge_pass`.
         $children->scalarNode('cookie_name')
-            ->defaultValue('fw_challenge_pass')
-            ->info('Cookie carrying the pass token. Empty string disables cookie delivery.');
+            ->defaultNull()
+            ->info(
+                'Cookie carrying the pass token. Null leaves the YAML value (fw_challenge_pass unless a preset '
+                . 'such as challenge-pantheon sets one). Empty string disables cookie delivery.'
+            );
 
         $children->scalarNode('header_name')
             ->defaultValue('X-Firewall-Challenge')

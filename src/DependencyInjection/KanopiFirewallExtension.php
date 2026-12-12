@@ -228,13 +228,23 @@ final class KanopiFirewallExtension extends Extension implements PrependExtensio
 
         $challenge = $config['challenge'];
 
-        // Always written, never conditional: the listener and the response
-        // factory hold these three as plain strings, and the whole reason
-        // that is safe is that the library cannot be reading different ones.
+        // Always written, never conditional: the listener holds the mode and
+        // the path as plain strings, and the whole reason that is safe is
+        // that the library cannot be reading different ones. `header_name`
+        // has always been written too; no shipped preset sets it.
         $overrides['[global][mode]'] = self::LIBRARY_MODES[$config['mode']];
         $overrides['[challenge][path]'] = $challenge['path'];
-        $overrides['[challenge][cookie_name]'] = $challenge['cookie_name'];
         $overrides['[challenge][header_name]'] = $challenge['header_name'];
+
+        // Written only when set. The response factory reads the cookie name
+        // from the merged configuration, so it needs no copy here, and a
+        // default written down would beat the name a preset chose: the
+        // `challenge-pantheon` preset's `STYXKEY_` cookie, which is the only
+        // kind Pantheon's CDN lets through. An empty string is still written:
+        // it is how cookie delivery is turned off.
+        if ($challenge['cookie_name'] !== null) {
+            $overrides['[challenge][cookie_name]'] = $challenge['cookie_name'];
+        }
 
         // Written only when set, so a `firewall.yml` that already carries a
         // secret keeps working without repeating it in bundle config.

@@ -19,6 +19,7 @@ use Kanopi\Firewall\Exception\FirewallBlockedException;
 use Kanopi\Firewall\Exception\FirewallLockdownException;
 use Kanopi\Firewall\Exception\FirewallRedirectException;
 use Kanopi\Firewall\Firewall;
+use Kanopi\Firewall\Page\BlockPage;
 use Kanopi\Firewall\Utility\NoStore;
 use Kanopi\FirewallBundle\EventListener\DecisionRecorder;
 use Kanopi\FirewallBundle\Http\ChallengeConfigResolver;
@@ -67,6 +68,74 @@ final class FirewallResponseFactoryTest extends TestCase
         self::assertSame('text/plain; charset=utf-8', $response->headers->get('Content-Type'));
         self::assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
         self::assertUncacheable($response);
+    }
+
+    public function testPlainTextCarriesNoContentSecurityPolicy(): void
+    {
+        // The policy describes a document. Text is never parsed as one.
+        $response = $this->factory()->blocked(new FirewallBlockedException('x', 403));
+
+        self::assertFalse($response->headers->has('Content-Security-Policy'));
+    }
+
+    public function testABlockPageIsServedAsHtmlThatCannotRunScript(): void
+    {
+        // `global.block_page` (kanopi/firewall 2.37) makes the message a
+        // whole document. Sent as text/plain it showed as source; sent as
+        // HTML it needs the library's policy, which refuses every script.
+        $page = '<!DOCTYPE html><html><body><p>Blocked</p></body></html>';
+        $response = $this->factory()->blocked(
+            new FirewallBlockedException($page, 403, null, 'text/html; charset=utf-8')
+        );
+
+        self::assertSame($page, $response->getContent());
+        self::assertSame('text/html; charset=utf-8', $response->headers->get('Content-Type'));
+        self::assertSame(BlockPage::CONTENT_SECURITY_POLICY, $response->headers->get('Content-Security-Policy'));
+        self::assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+        self::assertUncacheable($response);
+    }
+
+    public function testAJsonRefusalIsServedAsJson(): void
+    {
+        // `global.banning_json` answers an API client in its own format.
+        $body = '{"error":"blocked","status":403,"request_id":"abc"}';
+        $response = $this->factory()->blocked(
+            new FirewallBlockedException($body, 403, null, 'application/json; charset=utf-8')
+        );
+
+        self::assertSame($body, $response->getContent());
+        self::assertSame('application/json; charset=utf-8', $response->headers->get('Content-Type'));
+        self::assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+        self::assertFalse($response->headers->has('Content-Security-Policy'));
+        self::assertUncacheable($response);
+    }
+
+    public function testALockdownPageKeepsItsRetryAfterAndItsPolicy(): void
+    {
+        $response = $this->factory()->blocked(
+            new FirewallLockdownException('<!DOCTYPE html><p>Back soon</p>', 503, 600, null, 'text/html; charset=utf-8')
+        );
+
+        self::assertSame('text/html; charset=utf-8', $response->headers->get('Content-Type'));
+        self::assertSame(BlockPage::CONTENT_SECURITY_POLICY, $response->headers->get('Content-Security-Policy'));
+        self::assertSame('600', $response->headers->get('Retry-After'));
+    }
+
+    public function testHttpExceptionModeDropsTheBlockPageAndItsPolicy(): void
+    {
+        // The application's error page renders the refusal in this mode, so
+        // `block_page` does not apply. Its type and policy describe a body
+        // that is not sent, and the policy would refuse the scripts on the
+        // application's own error page.
+        try {
+            $this->factory(blockedResponse: 'http_exception')->blocked(
+                new FirewallBlockedException('<!DOCTYPE html><p>Blocked</p>', 403, null, 'text/html; charset=utf-8')
+            );
+            self::fail('an HttpException should have been thrown');
+        } catch (HttpException $httpException) {
+            self::assertSame('', $httpException->getMessage());
+            self::assertSame(NoStore::HEADERS, $httpException->getHeaders());
+        }
     }
 
     #[DataProvider('provideImpossibleStatusCodes')]

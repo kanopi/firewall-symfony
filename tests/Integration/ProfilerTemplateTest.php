@@ -184,6 +184,26 @@ final class ProfilerTemplateTest extends TestCase
         self::assertStringNotContainsString('Every configured rule is constructed', $html);
     }
 
+    public function testConfigWarningsAreListedAndRaiseTheToolbar(): void
+    {
+        $data = $this->collect(new DecisionRecorder());
+        $data['config_warnings'] = ['/app/presets/logging-pantheon.yml: This file is retired and no longer configures anything.'];
+
+        $html = $this->render($data);
+
+        self::assertStringContainsString('loaded with 1 warning.', $html);
+        self::assertStringContainsString('logging-pantheon.yml: This file is retired', $html);
+        self::assertStringContainsString('Config warnings', $html, 'the toolbar says so too');
+    }
+
+    public function testNoConfigWarningsMeansNoWarningBlock(): void
+    {
+        $html = $this->render($this->collect(new DecisionRecorder()));
+
+        self::assertStringNotContainsString('Config warnings', $html);
+        self::assertStringNotContainsString('loaded with', $html);
+    }
+
     /**
      * Collector data with a given panic switch.
      *

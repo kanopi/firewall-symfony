@@ -22,8 +22,12 @@ use Kanopi\FirewallBundle\Firewall\LibraryOverrides;
  *
  * The pass cookie. When a visitor solves a challenge the bundle sets the
  * cookie that carries the token, and it has to use the name the library will
- * look for — which may have been set in the user's own `firewall.yml` rather
- * than in bundle config, and which the built `Firewall` does not expose.
+ * look for — which may have been set in the user's own `firewall.yml`, or in a
+ * preset it includes, rather than in bundle config, and which the built
+ * `Firewall` does not expose. kanopi/firewall 2.39's `challenge-pantheon`
+ * preset is the case that matters: it names the cookie `STYXKEY_…`, because
+ * Pantheon's CDN strips every other cookie, and a pass cookie set under any
+ * other name never comes back.
  *
  * The alternative was to require it in `kanopi_firewall.challenge.*` and
  * ignore the YAML. It lost because "point at the firewall.yml you already

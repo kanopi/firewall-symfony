@@ -136,7 +136,7 @@ kanopi_firewall:
         secret: '%env(FIREWALL_CHALLENGE_SECRET)%'
         provider: math
         path: /_firewall/challenge
-        cookie_name: fw_challenge_pass
+        cookie_name: ~      # the YAML's, else fw_challenge_pass
         header_name: X-Firewall-Challenge
         audience: ~
         provider_options: {}
@@ -163,16 +163,59 @@ kanopi_firewall:
         timeout: 300.0
 ```
 
-`secret`, `provider` and `audience` default to `~`, which leaves whatever your
-`firewall.yml` already sets. `path`, `cookie_name` and `header_name` are always written
-down into the library configuration, because the listener and the response factory hold
-them as plain strings and that is only safe if the library cannot be reading different
-ones.
+`secret`, `provider`, `audience` and `cookie_name` default to `~`, which leaves whatever
+your `firewall.yml` and the presets it includes already set. That matters for
+`cookie_name` on Pantheon: kanopi/firewall 2.39's `challenge-pantheon` preset names the
+pass cookie `STYXKEY_fw_challenge_pass`, because Pantheon's CDN strips every cookie
+without that prefix. Set `cookie_name` here only to override the YAML; an empty string
+turns cookie delivery off. `path` and `header_name` are always written down into the
+library configuration, because the listener holds the path as a plain string and that is
+only safe if the library cannot be reading a different one.
 
 `config_files` and `settings` are two inputs to one merge, not alternatives. Files come
 first, then `settings`, then `storage_file`, then `overrides` — so an environment-specific
 `config/packages/prod/kanopi_firewall.yaml` can adjust a shared `firewall.yml` without
 copying it.
+
+Maps merge key by key. **Lists replace** (kanopi/firewall 2.38): a list set in two inputs
+is the later one's, not both joined, the same as a `configs:` include. So
+`settings: { global: { trusted_proxies: [10.0.0.0/8] } }` replaces the proxies
+`firewall.yml` named rather than adding to them, and `lockdown_allow: []` clears the
+allowlist. Root `plugins:` is the exception and still appends, so a rule in `settings` is
+added to the file's rules. Before 2.38 separate inputs appended every list; if you relied
+on two inputs each adding to one list, move the whole list into one of them.
+
+### Library settings worth knowing
+
+Everything the library reads passes through `firewall.yml` or `settings` untouched. A few
+newer ones change what a visitor sees or what the bundle has to do:
+
+| Setting | Since | What it does here |
+|---|---|---|
+| `global.block_page`, `global.lockdown_page` | 2.37 | A block or a lockdown is an HTML page instead of a line of text. See [The blocked response](#the-blocked-response). |
+| `global.banning_json` | 2.37 | A client whose first `Accept` preference is JSON gets `{"error":"blocked",…}`. |
+| `challenge.page` | 2.37 | The interstitial's `lang`, `title`, `heading`, `intro`, `button`, `error_message`, `styles` and `stylesheet`. The bundle serves the library's rendering, so it applies as is. |
+| `global.reverse_dns` | 2.38 | Sends crawler verification lookups to a DNS-over-HTTPS provider (`cloudflare`, `google`, or your own) with a time limit. Opt-in, and it sends visitors' addresses' reverse-DNS names to that provider. Needs PHP's `curl` extension. |
+
+### Presets to know about
+
+Include presets from `firewall.yml` with `configs: ["{presets_dir}/<name>.yml"]`.
+
+- **`challenge-pantheon.yml`** (2.39): sets `challenge.provider: altcha` and
+  `challenge.cookie_name: STYXKEY_fw_challenge_pass`, and adds no rules. Pantheon's CDN
+  strips every cookie without the `STYXKEY_` prefix, so without it a visitor who solves a
+  challenge is challenged again forever. Include it beside `storage-pantheon.yml` if you
+  have challenge rules, still set `challenge.secret` from the environment, and leave
+  `kanopi_firewall.challenge.cookie_name` unset so the preset's name is the one used.
+- **`headless-browsers.yml`** (2.39): refuses Lightpanda, HeadlessChrome and PhantomJS by
+  user agent, without banning the address. Opt-in.
+- **`honeypot.yml`**: paths no legitimate client fetches (credentials, keys, dumps). A
+  request for one is served normally and the client is refused from its next request.
+  Allowlist your own scanners first.
+- **`logging-pantheon.yml` is retired** (2.39). It wrote to Pantheon's slow `/files`
+  filesystem on every request. It still loads, configures nothing, and warns;
+  `kanopi:firewall:status`, `kanopi:firewall:config` and the profiler panel show the
+  warning. Remove the include, and see [Logging](#logging) for what to use instead.
 
 ### Where the block list lives
 
@@ -314,17 +357,42 @@ Config *loading* is a separate question, and lenient by default — a missing or
 
 ## The blocked response
 
-`blocked_response: plain` *(default)* writes the refusal directly, as
-`text/plain; charset=utf-8` with `X-Content-Type-Options: nosniff` — the same two headers
-the library sends in `block` mode, and for the same reason. The banning message is a
-template over request data (`{{request.header.X-Foo}}` and friends), so it can carry bytes
-the client chose. Escaping is one belt; a content type no browser will parse as markup is
-the other.
+`blocked_response: plain` *(default)* writes the refusal directly, with the headers the
+library sends in `block` mode, for the same reason. The banning message is a template over
+request data (`{{request.header.X-Foo}}` and friends), so it can carry bytes the client
+chose. The library escapes every substitution; the headers are the other belt.
+
+What the body is depends on the library configuration (kanopi/firewall 2.37):
+
+| Library setting | Sent as | Extra header |
+|---|---|---|
+| none *(default)* | `text/plain; charset=utf-8` | — |
+| `global.block_page`, `global.lockdown_page` | `text/html; charset=utf-8`, a complete page | `Content-Security-Policy`, which refuses every script |
+| `global.banning_json: true`, to a client whose first `Accept` preference is JSON | `application/json; charset=utf-8` | — |
+
+Every one also carries `X-Content-Type-Options: nosniff` and the library's uncacheable set
+(`Cache-Control: private, no-store, …`, `Surrogate-Control`, `CDN-Cache-Control`), and a
+lockdown carries `Retry-After`. The bundle sends whatever
+`FirewallBlockedException::getContentType()` says, and the policy is the library's
+`BlockPage::CONTENT_SECURITY_POLICY`.
+
+```yaml
+# config/firewall.yml
+global:
+  block_page:
+    heading: "Access denied"
+    message: "Contact support@example.com and quote {{request.id}}."
+  lockdown_page: true
+  banning_json: true
+```
 
 `blocked_response: http_exception` throws an `HttpException` instead, so your error
 controller renders the status with your own templates. The banning message is dropped —
 an error template is HTML by definition — though the original exception is chained as
-`previous`, so it still reaches your logger.
+`previous`, so it still reaches your logger. **`block_page`, `lockdown_page` and
+`banning_json` don't apply in this mode:** your error page is the block page. Their content
+type and policy are dropped with the body, so the policy can't refuse your error page's
+scripts. The caching headers and `Retry-After` are still sent.
 
 ## What a matched rule can do
 
@@ -509,6 +577,12 @@ option is rejected before it reaches anything, and shell completion works.
 | `kanopi:firewall:rules` | What will be evaluated, in evaluation order | — |
 | `kanopi:firewall:config` | What the merged configuration actually became | An input failed to load |
 
+An input that loaded with a **warning** is shown too, and doesn't fail anything: a retired
+preset such as `logging-pantheon.yml`, which from kanopi/firewall 2.39 loads as nothing and
+says what to use instead, or a remote list served from a stale cache. `status` lists them
+under `config_load_warnings` beside `config_load_errors`, and `config` names each on
+stderr after the document, so stdout stays parseable.
+
 `status` is the one to run first. `health` is the one to point a monitor at: its output is
 a fixed, flat shape a check can key off without parsing sentences. `doctor` is the one to
 gate a deploy on — it reads prose written for a person, and it is the only one that knows
@@ -594,8 +668,9 @@ bin/console kanopi:firewall:challenge --status=NONCE
 bin/console kanopi:firewall:challenge --restore=NONCE
 ```
 
-The token is the value of the `fw_challenge_pass` cookie (or whatever
-`kanopi_firewall.challenge.cookie_name` says), or of the challenge header. Give exactly one
+The token is the value of the pass cookie (`fw_challenge_pass`, or whatever
+`challenge.cookie_name` says — `STYXKEY_fw_challenge_pass` under the `challenge-pantheon`
+preset), or of the challenge header. Give exactly one
 action; two are refused rather than run in an order nobody chose, and the refusal comes
 before the configuration is written anywhere. The command is handed the *effective*
 configuration, because a pass only decodes against the secret that signed it and that secret
@@ -717,6 +792,19 @@ which rule, when" exists nowhere else. `logging.mode` decides whose handlers win
 - `off` — leave the library alone. Forced automatically when MonologBundle is not
   installed.
 
+**Challenges log at `warning`** from kanopi/firewall 2.39, as blocks do; they logged at
+`notice`. Every served interstitial now reaches handlers at `warning`, including alerting
+ones (Slack, Sentry, email) and the routing example below, so check their levels before
+upgrading. Every verdict also carries an `outcome` (`blocked`, `challenged`, `redirected`,
+`would_block`…) in its context.
+
+In `merge` (or `off`) mode with the library's `DatabaseHandler`, run `bin/console
+kanopi:firewall:migrate` after upgrading to 2.39 to add the `outcome` column and its index.
+Until then each logged verdict pays one failed insert and a warning, and the outcome is
+written into `context`. On a large table, run `kanopi:firewall:log-prune` first and migrate
+off-peak. To keep a database log on Pantheon, use `DatabaseHandler` at `Warning` with
+`storage-pantheon.yml`'s connection, not the retired `logging-pantheon.yml`.
+
 The channel (`kanopi_firewall` by default) is declared for you via `monolog.channels`, so
 routing it somewhere of its own just works:
 
@@ -733,7 +821,9 @@ monolog:
 ## Profiler panel
 
 On by default in debug. It shows the verdict, the rule that produced it, the mode actually
-in force versus the one configured, and whether a panic file is overriding it.
+in force versus the one configured, and whether a panic file is overriding it. A
+configuration that loaded with warnings — a retired preset, a stale remote list — turns the
+toolbar yellow and lists them.
 
 It also shows the two health lists, which are the reason it is worth having:
 
@@ -782,7 +872,7 @@ degrade to a sensible default when nothing was recorded.
 
 ## Requirements
 
-PHP 8.1–8.5 and `kanopi/firewall ^2.36`. 2.26 is what brings the response actions above and the challenge fix below; 2.30 adds the tarpit, whose decisions the profiler panel reports; 2.33 is where a block list can say its answers are incomplete, which the native block commands pass on, and where the firewall's own YAML can name trusted proxies, which `kanopi:firewall:doctor` recognises; and 2.34.1 publishes the cache headers every response above is sent with, while 2.35 makes sure every install has the off-site redirect fix and the normalised paths:
+PHP 8.1–8.5 and `kanopi/firewall ^2.39`. 2.26 is what brings the response actions above and the challenge fix below; 2.30 adds the tarpit, whose decisions the profiler panel reports; 2.33 is where a block list can say its answers are incomplete, which the native block commands pass on, and where the firewall's own YAML can name trusted proxies, which `kanopi:firewall:doctor` recognises; 2.34.1 publishes the cache headers every response above is sent with, while 2.35 makes sure every install has the off-site redirect fix and the normalised paths; 2.37 is where a block can be an HTML page or JSON and says which, so the bundle can send it as what it is; and 2.39 stops the math challenge sending its answer to the client, closes a concurrent ALTCHA replay, and ships the `challenge-pantheon` preset. Reverse-DNS providers (2.38) need PHP's `curl` extension; nothing else does:
 
 | Symfony | Supported | Tested in CI | Notes |
 |---|---|---|---|

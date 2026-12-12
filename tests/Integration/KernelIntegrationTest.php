@@ -12,6 +12,7 @@ declare(strict_types=1);
 namespace Kanopi\FirewallBundle\Tests\Integration;
 
 use Kanopi\Firewall\Logging\LoggingFactory;
+use Kanopi\Firewall\Page\BlockPage;
 use Kanopi\FirewallBundle\Tests\Fixtures\MathChallengeSolver;
 use Monolog\Handler\TestHandler;
 use Monolog\Level;
@@ -20,6 +21,7 @@ use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
@@ -80,6 +82,45 @@ final class KernelIntegrationTest extends TestCase
         self::assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
         self::assertSame('no-store', $response->headers->get('Surrogate-Control'));
         self::assertSame('no-store', $response->headers->get('CDN-Cache-Control'));
+    }
+
+    public function testABlockPageIsServedAsHtmlWithTheLibrarysPolicy(): void
+    {
+        // kanopi/firewall 2.37's `global.block_page`, end to end: the
+        // library builds the document in `exception` mode and the bundle
+        // has to send it as what it is.
+        $kernel = $this->boot([
+            'config_files' => [self::CONFIG . 'block.yml'],
+            'settings' => ['global' => ['block_page' => ['heading' => 'Not this time']]],
+        ]);
+
+        $response = $kernel->handle($this->request('/', '203.0.113.5'));
+
+        self::assertSame(403, $response->getStatusCode());
+        self::assertSame('text/html; charset=utf-8', $response->headers->get('Content-Type'));
+        self::assertSame(BlockPage::CONTENT_SECURITY_POLICY, $response->headers->get('Content-Security-Policy'));
+        self::assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+        self::assertSame('no-store', $response->headers->get('CDN-Cache-Control'));
+        self::assertStringContainsString('<html', (string) $response->getContent());
+        self::assertStringContainsString('Not this time', (string) $response->getContent());
+    }
+
+    public function testAnApiClientIsRefusedInJsonWhenAskedFor(): void
+    {
+        $kernel = $this->boot([
+            'config_files' => [self::CONFIG . 'block.yml'],
+            'settings' => ['global' => ['banning_json' => true]],
+        ]);
+
+        $request = $this->request('/', '203.0.113.5');
+        $request->headers->set('Accept', 'application/json');
+        $response = $kernel->handle($request);
+
+        self::assertSame('application/json; charset=utf-8', $response->headers->get('Content-Type'));
+        self::assertFalse($response->headers->has('Content-Security-Policy'));
+        $body = json_decode((string) $response->getContent(), true);
+        self::assertIsArray($body);
+        self::assertSame('blocked', $body['error'] ?? null);
     }
 
     public function testAnUnmatchedRequestReachesTheApplication(): void
@@ -195,6 +236,38 @@ final class KernelIntegrationTest extends TestCase
         self::assertEqualsWithDelta(time() + 120, $cookies[0]->getExpiresTime(), 5.0);
     }
 
+    public function testThePantheonPresetsCookieNameSurvivesTheBundle(): void
+    {
+        // kanopi/firewall 2.39's `challenge-pantheon` preset names the pass
+        // cookie `STYXKEY_…`, the only kind Pantheon's CDN lets through. The
+        // bundle's own default used to be written over it. `provider: math`
+        // in settings, after the preset, only so the test can solve it.
+        $kernel = $this->boot([
+            'config_files' => [self::CONFIG . 'challenge.yml', self::CONFIG . 'challenge-pantheon.yml'],
+            'settings' => ['challenge' => ['provider' => 'math']],
+        ]);
+
+        $cookie = $this->solveChallenge($kernel);
+
+        self::assertSame('STYXKEY_fw_challenge_pass', $cookie->getName());
+
+        $followUp = $this->request('/gated', '198.51.100.1');
+        $followUp->cookies->set($cookie->getName(), (string) $cookie->getValue());
+
+        self::assertSame('application reached', $kernel->handle($followUp)->getContent(), 'the library reads the same name');
+    }
+
+    public function testAnExplicitCookieNameStillBeatsThePreset(): void
+    {
+        $kernel = $this->boot([
+            'config_files' => [self::CONFIG . 'challenge.yml', self::CONFIG . 'challenge-pantheon.yml'],
+            'settings' => ['challenge' => ['provider' => 'math']],
+            'challenge' => ['cookie_name' => 'STYXKEY_site_pass'],
+        ]);
+
+        self::assertSame('STYXKEY_site_pass', $this->solveChallenge($kernel)->getName());
+    }
+
     public function testThePassTokenLetsTheVisitorThrough(): void
     {
         $kernel = $this->boot(['config_files' => [self::CONFIG . 'challenge.yml']]);
@@ -266,6 +339,19 @@ final class KernelIntegrationTest extends TestCase
         self::assertSame('marked', $data['verdict']);
         self::assertSame('needs-captcha', $data['mark']);
         self::assertNull($data['enforced'], 'enforcing, so not "observed only"');
+    }
+
+    public function testARetiredIncludeReachesThePanel(): void
+    {
+        $data = $this->panelFor(
+            ['config_files' => [self::CONFIG . 'block.yml', self::CONFIG . 'retired.yml']],
+            $this->request('/', '198.51.100.1')
+        );
+
+        /** @var array<int, string> $warnings */
+        $warnings = $data['config_warnings'];
+        self::assertCount(1, $warnings);
+        self::assertStringContainsString('retired.yml', $warnings[0]);
     }
 
     public function testARecordedRequestReadsAsRecordedInThePanel(): void
@@ -661,6 +747,21 @@ final class KernelIntegrationTest extends TestCase
         $service = $testContainer->get($id);
 
         return $service;
+    }
+
+    /**
+     * Render the interstitial at /gated, solve it, and return the pass cookie.
+     */
+    private function solveChallenge(TestKernel $kernel): Cookie
+    {
+        $interstitial = (string) $kernel->handle($this->request('/gated', '198.51.100.1'))->getContent();
+        $submission = Request::create('/_firewall/challenge', 'POST', MathChallengeSolver::solve($interstitial));
+        $submission->server->set('REMOTE_ADDR', '198.51.100.1');
+        $cookies = $kernel->handle($submission)->headers->getCookies();
+
+        self::assertCount(1, $cookies);
+
+        return $cookies[0];
     }
 
     /**

@@ -8,6 +8,79 @@ All notable changes to this project are documented here. The format follows
 
 Nothing yet.
 
+## [1.4.0] — 2026-12-11
+
+### Fixed
+
+- **A block page was served as `text/plain`, so it showed as source** (#25). kanopi/firewall
+  2.37 lets `global.block_page` and `global.lockdown_page` make the refusal a complete HTML
+  document, and `global.banning_json` a JSON body for a client that asks for JSON. The bundle
+  always sent `text/plain`. It now sends what `FirewallBlockedException::getContentType()`
+  says, and with `text/html` the library's `BlockPage::CONTENT_SECURITY_POLICY`, which
+  refuses every script. `nosniff` and the uncacheable headers are unchanged, and plain text
+  is still the default. Under `blocked_response: http_exception` your error page is the block
+  page, so these settings don't apply there; the type and the policy are dropped with the
+  body, so the policy can't refuse your error page's scripts.
+
+- **The `challenge-pantheon` preset's `STYXKEY_` cookie was overridden by the bundle
+  default** (#26). kanopi/firewall 2.39's preset names the pass cookie
+  `STYXKEY_fw_challenge_pass`, because Pantheon's CDN strips every other cookie.
+  `kanopi_firewall.challenge.cookie_name` defaulted to `fw_challenge_pass` and was always
+  written down as an override, which beats every config input. So the provider became
+  `altcha`, the cookie stayed `fw_challenge_pass`, and every visitor who solved a challenge
+  was challenged again. `cookie_name` now defaults to `~` and is written only when set, so
+  the YAML and its presets decide, and the pass cookie is set under the merged name. An
+  explicit value, including `''` to turn cookie delivery off, still wins.
+
+### Added
+
+- **Configuration load warnings are shown** (#27). From kanopi/firewall 2.39 a retired file,
+  such as the `logging-pantheon` preset, loads as nothing and warns, and the site keeps
+  starting, so nothing looked wrong. `kanopi:firewall:status` gains `config_load_warnings`,
+  `kanopi:firewall:config` names each warning (and each input that failed to load) on
+  stderr after the document, and the profiler panel lists them and turns the toolbar
+  yellow. A warning doesn't change an exit code. `ConfigSnapshot::loadWarnings()` sits
+  beside `loadErrors()`.
+- README (#29): lists from separate inputs now replace rather than append; the library
+  settings `block_page`, `lockdown_page`, `banning_json`, `challenge.page` and
+  `reverse_dns`; the `challenge-pantheon`, `headless-browsers` and `honeypot` presets, and
+  the retired `logging-pantheon`; challenges logging at `warning`, and the `outcome`
+  column.
+
+### Changed
+
+- `kanopi/firewall` requires `^2.39`, up from `^2.36` (#28). 2.37 for `getContentType()`.
+  2.39 stops the math challenge sending its answer to the client, so a script that posted
+  `challenge_state` back passed without reading the question; `math` is the provider
+  whenever none is set. It also closes a race in which one ALTCHA solution replayed in the
+  same instant could pass twice. PHP and Symfony ranges are unchanged.
+- `kanopi_firewall.challenge.cookie_name` defaults to `~` instead of `fw_challenge_pass`
+  (#26). With no preset or YAML naming one, the library's default is still
+  `fw_challenge_pass`, so the cookie a site sets doesn't change.
+
+### Upgrading
+
+1. **Run `bin/console kanopi:firewall:doctor` before deploying.** With
+   `require_config: true`, a `configs:` include naming a missing file now stops the
+   firewall starting (kanopi/firewall 2.39); before, it started without the including
+   file's rules.
+2. **Check your log handlers' levels.** A served challenge now logs at `warning`, not
+   `notice`, so it reaches alerting handlers and a database log gets a row per
+   interstitial.
+3. **If the library's `DatabaseHandler` is in your `logger:` block** (`logging.mode: merge`
+   or `off`), run `bin/console kanopi:firewall:migrate` for the new `outcome` column and,
+   if you skipped 2.37, its indexes. On a large table run `kanopi:firewall:log-prune`
+   first, and migrate off-peak.
+4. **If you set a list in both `config_files` and `settings`,** the one in `settings` now
+   replaces the file's instead of adding to it (kanopi/firewall 2.38). That covers
+   `trusted_proxies`, `lockdown_allow` and every other list except root `plugins:`.
+5. **On Pantheon with challenge rules,** include `{presets_dir}/challenge-pantheon.yml`
+   beside `storage-pantheon.yml`, and don't set `kanopi_firewall.challenge.cookie_name`.
+   Remove any include of `logging-pantheon.yml`; it now configures nothing.
+6. **If you set `cookie_name: fw_challenge_pass` in bundle config only to restate the
+   old default,** you can drop it. Keeping it is harmless off Pantheon, but under
+   `challenge-pantheon` it overrides the preset, which is the bug above.
+
 ## [1.3.0] — 2026-09-30
 
 ### Fixed
@@ -288,7 +361,8 @@ Nothing yet.
   line — while analysing clean on 7.4 and 8.1, which is why nobody would have noticed
   without a Symfony axis in CI.
 
-[Unreleased]: https://github.com/kanopi/firewall-symfony/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/kanopi/firewall-symfony/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/kanopi/firewall-symfony/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/kanopi/firewall-symfony/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/kanopi/firewall-symfony/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/kanopi/firewall-symfony/compare/v1.0.0...v1.1.0
