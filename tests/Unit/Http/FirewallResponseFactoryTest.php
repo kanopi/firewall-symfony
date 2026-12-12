@@ -283,6 +283,48 @@ final class FirewallResponseFactoryTest extends TestCase
         self::assertSame('strict', $cookie->getSameSite());
     }
 
+    public function testAJsonSubmissionGetsTheTokenAndRedirectAsJson(): void
+    {
+        $request = Request::create('/_firewall/challenge', 'POST');
+        $request->headers->set('Accept', 'application/json');
+
+        $response = $this->factory()->challengeSolved(new ChallengeSolvedException('token-value', '/wanted'), $request);
+
+        self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+        self::assertStringStartsWith('application/json', (string) $response->headers->get('Content-Type'));
+        self::assertSame(
+            ['token' => 'token-value', 'redirect' => '/wanted'],
+            json_decode((string) $response->getContent(), true, 512, JSON_THROW_ON_ERROR)
+        );
+        self::assertFalse($response->headers->has('Location'));
+        self::assertUncacheable($response, 'it carries a pass token in its body');
+        self::assertSame('token-value', $response->headers->getCookies()[0]->getValue());
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function provideAcceptHeaders(): iterable
+    {
+        yield 'json' => ['application/json', true];
+        yield 'a +json type' => ['application/vnd.api+json', true];
+        yield 'json first' => ['application/json, text/html;q=0.9', true];
+        yield 'a browser navigating' => ['text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', false];
+        yield 'json after html' => ['text/html, application/json;q=0.5', false];
+        yield 'anything' => ['*/*', false];
+    }
+
+    #[DataProvider('provideAcceptHeaders')]
+    public function testOnlyAFirstPreferenceForJsonGetsJson(string $accept, bool $json): void
+    {
+        $request = Request::create('/_firewall/challenge', 'POST');
+        $request->headers->set('Accept', $accept);
+
+        $response = $this->factory()->challengeSolved(new ChallengeSolvedException('t', '/wanted'), $request);
+
+        self::assertSame($json ? Response::HTTP_OK : Response::HTTP_SEE_OTHER, $response->getStatusCode());
+    }
+
     public function testTheCookieExpiresWithTheTokenItCarries(): void
     {
         $recorder = new DecisionRecorder();

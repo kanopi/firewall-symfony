@@ -21,6 +21,7 @@ use Kanopi\Firewall\Page\BlockPage;
 use Kanopi\Firewall\Utility\NoStore;
 use Kanopi\FirewallBundle\EventListener\DecisionRecorder;
 use Symfony\Component\HttpFoundation\Cookie;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -222,12 +223,24 @@ final class FirewallResponseFactory
      * that page never comes back to it and the visitor is challenged on
      * every request. The library made that call and logged it; setting any
      * other path here would undo it.
+     *
+     * A request whose first `Accept` preference is JSON gets the library's
+     * own answer instead: 200 and `{"token": …, "redirect": …}`, the body
+     * `mode: header` sends. That is how the interstitial posts every answer
+     * (`fetch()` with `Accept: application/json`), and it reads the token and
+     * the destination from that body. Given a 303 it followed the redirect,
+     * got the page's HTML, failed to parse it and told a visitor who had
+     * answered correctly that the answer was wrong (#36). The cookie is set
+     * either way. A plain form post, with no script, still gets the 303.
      */
-    public function challengeSolved(ChallengeSolvedException $exception): Response
+    public function challengeSolved(ChallengeSolvedException $exception, ?Request $request = null): Response
     {
-        // Carries a pass token in its cookie: a cached copy would hand one
-        // visitor's pass to everybody behind the same edge.
-        $response = $this->noStore(new RedirectResponse($exception->getRedirect(), Response::HTTP_SEE_OTHER));
+        // Carries a pass token in its cookie and, for JSON, in its body: a
+        // cached copy would hand one visitor's pass to everybody behind the
+        // same edge.
+        $response = $this->noStore($request !== null && self::prefersJson($request)
+            ? new JsonResponse(['token' => $exception->getToken(), 'redirect' => $exception->getRedirect()])
+            : new RedirectResponse($exception->getRedirect(), Response::HTTP_SEE_OTHER));
 
         $cookieName = $this->resolver->resolve()->cookieName;
 
@@ -246,6 +259,20 @@ final class FirewallResponseFactory
         }
 
         return $response;
+    }
+
+    /**
+     * Is JSON the client's first `Accept` preference?
+     *
+     * The first preference rather than "accepts JSON anywhere": a browser
+     * navigating sends a wildcard at the end of its list, and a plain form post
+     * must keep its redirect.
+     */
+    private static function prefersJson(Request $request): bool
+    {
+        $preferred = $request->getAcceptableContentTypes()[0] ?? '';
+
+        return $preferred === 'application/json' || str_ends_with($preferred, '+json');
     }
 
     /**

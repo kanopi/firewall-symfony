@@ -12,6 +12,17 @@ Nothing yet.
 
 ### Fixed
 
+- **A correct challenge answer showed "Incorrect answer"** (#36). The interstitial posts
+  each answer with `fetch()` and `Accept: application/json`, and reads the pass token and
+  the destination from a JSON body, which is what the library sends itself outside
+  `mode: exception`. The bundle always answered a correct one with a 303 redirect. The
+  script followed it, couldn't parse the page it got, and told the visitor the answer was
+  wrong. The pass cookie had been set, so a reload got through, but answering again posted
+  a question already spent, and from kanopi/firewall 2.40 that counts against
+  `max_attempts`. A request whose first `Accept` preference is JSON now gets 200 and
+  `{"token": …, "redirect": …}`, with the pass cookie and the no-cache headers. A plain
+  form post still gets the 303. `FirewallResponseFactory::challengeSolved()` takes the
+  request as an optional second argument.
 - **`challenge.cookie_path` was ignored: the pass cookie was always set on the bundle's own
   path** (#31). kanopi/firewall 2.40 scopes the pass cookie with `challenge.cookie_path`,
   so on Pantheon, whose CDN keys its cache on the `STYXKEY_` cookie, pages outside the path
