@@ -43,7 +43,7 @@ final class FirewallResponseFactoryTest extends TestCase
      * The cookie attributes the bundle defaults to, mirroring the library.
      */
     private const COOKIE = [
-        'path' => '/',
+        'path' => null,
         'domain' => null,
         'secure' => true,
         'http_only' => true,
@@ -332,7 +332,7 @@ final class FirewallResponseFactoryTest extends TestCase
     public function testTheCookieAttributesAreConfigurable(): void
     {
         $factory = $this->factory(cookieOptions: [
-            'path' => '/app',
+            'path' => null,
             'domain' => 'example.test',
             'secure' => false,
             'http_only' => false,
@@ -341,11 +341,34 @@ final class FirewallResponseFactoryTest extends TestCase
 
         $cookie = $factory->challengeSolved(new ChallengeSolvedException('t', '/'))->headers->getCookies()[0];
 
-        self::assertSame('/app', $cookie->getPath());
         self::assertSame('example.test', $cookie->getDomain());
         self::assertFalse($cookie->isSecure());
         self::assertFalse($cookie->isHttpOnly());
         self::assertSame('lax', $cookie->getSameSite());
+    }
+
+    public function testTheCookieIsScopedToThePathTheLibraryChose(): void
+    {
+        // kanopi/firewall 2.40: `challenge.cookie_path`, or `/` when the page
+        // being returned to is outside it. The library decides and says so.
+        $cookie = $this->factory()
+            ->challengeSolved(new ChallengeSolvedException('t', '/search/results', null, '/search'))
+            ->headers->getCookies()[0];
+
+        self::assertSame('/search', $cookie->getPath());
+    }
+
+    public function testTheDeprecatedBundlePathCannotUndoTheLibrarysFallback(): void
+    {
+        // `cookie.path` used to scope the cookie here, with no fallback, so a
+        // visitor challenged outside it never got a pass that came back. It
+        // is forwarded to the library as `cookie_path` now; what the
+        // exception says is final.
+        $factory = $this->factory(cookieOptions: ['path' => '/search'] + self::COOKIE);
+
+        $cookie = $factory->challengeSolved(new ChallengeSolvedException('t', '/account', null, '/'))->headers->getCookies()[0];
+
+        self::assertSame('/', $cookie->getPath());
     }
 
     /**
@@ -376,7 +399,7 @@ final class FirewallResponseFactoryTest extends TestCase
     /**
      * A factory over the challenge fixture.
      *
-     * @param array{path: string, domain: string|null, secure: bool, http_only: bool, same_site: 'lax'|'strict'|'none'}|null $cookieOptions
+     * @param array{path: string|null, domain: string|null, secure: bool, http_only: bool, same_site: 'lax'|'strict'|'none'}|null $cookieOptions
      *   Cookie attributes, defaulting to the bundle's.
      */
     private function factory(

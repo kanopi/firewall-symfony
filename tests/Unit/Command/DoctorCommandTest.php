@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 namespace Kanopi\FirewallBundle\Tests\Unit\Command;
 
+use Kanopi\Firewall\Diagnostics\Diagnosis;
 use Kanopi\FirewallBundle\Command\DoctorCommand;
 use Kanopi\FirewallBundle\Command\EffectiveConfig;
 use Kanopi\FirewallBundle\Command\ScriptRunner;
@@ -20,6 +21,9 @@ use Kanopi\FirewallBundle\Firewall\ProxyPosture;
 use Kanopi\FirewallBundle\Tests\Fixtures\ReadsStructuredOutput;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
+use Symfony\Component\Console\Style\SymfonyStyle;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Filesystem\Filesystem;
 
@@ -195,6 +199,52 @@ final class DoctorCommandTest extends TestCase
             'https://github.com/kanopi/firewall/blob/2.x/docs/configuration/storage.md',
             $tester->getDisplay()
         );
+    }
+
+    public function testANoticeIsLabelledAndCountedAsOne(): void
+    {
+        // kanopi/firewall 2.40 adds a fourth status (kanopi/firewall#513). It
+        // used to fall through to the green OK label and out of the tally.
+        // No integration check returns one yet, so the renderer is driven
+        // directly with the findings it would be handed.
+        $display = $this->rendered([
+            Diagnosis::ok('Fine'),
+            Diagnosis::notice('Changes in a later release', 'What to do first.'),
+            Diagnosis::warning('Degraded'),
+        ], quiet: true);
+
+        self::assertStringContainsString('NOTICE  Changes in a later release', $display);
+        self::assertStringNotContainsString('OK  Changes', $display);
+        self::assertStringNotContainsString('Fine', $display, '--quiet-checks still hides what is fine');
+        self::assertStringContainsString('1 ok, 1 notice, 1 warning, 0 error', $display);
+    }
+
+    public function testTheTallyLeavesOutNoticesWhenThereAreNone(): void
+    {
+        self::assertStringContainsString(
+            ' 1 ok, 0 warning, 0 error',
+            $this->rendered([Diagnosis::ok('Fine')], quiet: false)
+        );
+    }
+
+    /**
+     * What the integration half prints for these findings.
+     *
+     * @param array<int, Diagnosis> $findings
+     *   The findings to render.
+     */
+    private function rendered(array $findings, bool $quiet): string
+    {
+        $output = new BufferedOutput();
+        $method = new \ReflectionMethod(DoctorCommand::class, 'renderFindings');
+        $method->invoke(
+            (new \ReflectionClass(DoctorCommand::class))->newInstanceWithoutConstructor(),
+            new SymfonyStyle(new ArrayInput([]), $output),
+            $findings,
+            $quiet
+        );
+
+        return $output->fetch();
     }
 
     /**

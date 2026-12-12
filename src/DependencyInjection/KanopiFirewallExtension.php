@@ -246,6 +246,16 @@ final class KanopiFirewallExtension extends Extension implements PrependExtensio
             $overrides['[challenge][cookie_name]'] = $challenge['cookie_name'];
         }
 
+        // Written only when set, so a `challenge.cookie_path` in the YAML
+        // stands. The deprecated `cookie.path` is forwarded the same way: the
+        // library then scopes the pass and falls back to `/` for a page
+        // outside the path, where the bundle used to scope it with no
+        // fallback (kanopi/firewall 2.40).
+        $cookiePath = $challenge['cookie_path'] ?? $challenge['cookie']['path'];
+        if ($cookiePath !== null) {
+            $overrides['[challenge][cookie_path]'] = $cookiePath;
+        }
+
         // Written only when set, so a `firewall.yml` that already carries a
         // secret keeps working without repeating it in bundle config.
         foreach (['secret', 'provider', 'audience'] as $key) {

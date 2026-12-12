@@ -45,8 +45,9 @@ final class FirewallResponseFactory
      *   Supplies the pass-cookie name.
      * @param DecisionRecorder $decisionRecorder
      *   Supplies the solved challenge's TTL, which the exception omits.
-     * @param array{path: string, domain: string|null, secure: bool, http_only: bool, same_site: 'lax'|'strict'|'none'} $cookieOptions
+     * @param array{path: string|null, domain: string|null, secure: bool, http_only: bool, same_site: 'lax'|'strict'|'none'} $cookieOptions
      *   Attributes for the pass cookie, from `kanopi_firewall.challenge.cookie`.
+     *   All but `path`, which the library decides (see challengeSolved()).
      * @param string $blockedResponse
      *   `plain` to write the refusal directly, `http_exception` to hand it to
      *   the application's error controller.
@@ -214,6 +215,13 @@ final class FirewallResponseFactory
      * repeating what you just sent". A 302 leaves the method up to the
      * client, and one that repeats the POST re-submits a solution the
      * single-use providers have already burned.
+     *
+     * The cookie's path is `getCookiePath()` (kanopi/firewall 2.40), not
+     * bundle config. It is `challenge.cookie_path`, or `/` when the page the
+     * visitor goes back to is outside it, because a pass scoped away from
+     * that page never comes back to it and the visitor is challenged on
+     * every request. The library made that call and logged it; setting any
+     * other path here would undo it.
      */
     public function challengeSolved(ChallengeSolvedException $exception): Response
     {
@@ -230,7 +238,7 @@ final class FirewallResponseFactory
             $response->headers->setCookie(Cookie::create($cookieName)
                 ->withValue($exception->getToken())
                 ->withExpires(time() + $this->solvedTtl())
-                ->withPath($this->cookieOptions['path'])
+                ->withPath($exception->getCookiePath())
                 ->withDomain($this->cookieOptions['domain'])
                 ->withSecure($this->cookieOptions['secure'])
                 ->withHttpOnly($this->cookieOptions['http_only'])

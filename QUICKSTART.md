@@ -249,8 +249,9 @@ Only then. On the file storage this quickstart configured, `migrate` **exits 2**
 nothing database-backed to migrate and says so — which under `set -e` fails the deploy for
 a firewall that is working perfectly.
 
-`doctor` is the one to gate on: a warning does not fail it, an error does. And for a
-monitor, every thirty minutes:
+`doctor` is the one to gate on: a notice or a warning does not fail it, an error does. A
+**NOTICE** (kanopi/firewall 2.40) is something that works today and changes in a later
+release; read it before you upgrade. And for a monitor, every thirty minutes:
 
 ```bash
 bin/console kanopi:firewall:health --format=json
@@ -323,6 +324,9 @@ incident that matters more than it looks.
 | A blocked visitor stays blocked after you lift them | A *rule* matches their traffic, not a durable block. `kanopi:firewall:check --ip=… --explain` says which. |
 | You tested one blocked URL locally and now **every** page is refused | You blocked yourself. The rule wrote `127.0.0.1` to the durable list, and the list is checked before any rule — so the refusal outlives the request that earned it. `kanopi:firewall:blocks --list` shows it; `kanopi:firewall:unblock 127.0.0.1` gives you your site back. |
 | A challenge page that never accepts an answer | Your listener priority is below the router, so the submission path 404s. `doctor` reports it as an ERROR. |
+| A visitor who passed a challenge is challenged again on another page | `challenge.cookie_path` scopes the pass to part of the site (kanopi/firewall 2.40), so pages outside it don't receive it. That is the point on Pantheon, where a pass sent with every page misses the CDN cache; widen the path if those pages carry challenge rules too. |
+| The math question says "Too many incorrect answers" and changes | From kanopi/firewall 2.40 a question takes `max_attempts` answers (default 3), then the page fetches a new one. Raise it under `kanopi_firewall.challenge.provider_options`, up to 20. |
+| A dashboard filtering on `plugin_name: Url` went quiet after upgrading | Shipped preset rules are named after their file from kanopi/firewall 2.40 (`wordpress`, `ai-crawlers`, …). Filter on the new names. |
 
 ## Where to go next
 

@@ -11,8 +11,10 @@ declare(strict_types=1);
 
 namespace Kanopi\FirewallBundle\Tests\Integration;
 
+use Kanopi\Firewall\Event\ChallengeFailed;
 use Kanopi\Firewall\Logging\LoggingFactory;
 use Kanopi\Firewall\Page\BlockPage;
+use Kanopi\FirewallBundle\EventListener\DecisionRecorder;
 use Kanopi\FirewallBundle\Tests\Fixtures\MathChallengeSolver;
 use Monolog\Handler\TestHandler;
 use Monolog\Level;
@@ -268,6 +270,50 @@ final class KernelIntegrationTest extends TestCase
         self::assertSame('STYXKEY_site_pass', $this->solveChallenge($kernel)->getName());
     }
 
+    /**
+     * @return iterable<string, array{0: array<string, mixed>}>
+     */
+    public static function provideCookiePathConfigs(): iterable
+    {
+        yield 'bundle config' => [['challenge' => ['cookie_path' => '/gated']]];
+        yield 'the YAML' => [['settings' => ['challenge' => ['cookie_path' => '/gated']]]];
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     *   Bundle config on top of the challenge fixture.
+     */
+    #[DataProvider('provideCookiePathConfigs')]
+    public function testThePassCookieIsScopedToTheCookiePath(array $config): void
+    {
+        // kanopi/firewall 2.40's `challenge.cookie_path`: on Pantheon a pass
+        // sent with every page misses the CDN cache on every page, because the
+        // cache is keyed on the STYXKEY_ cookie's value.
+        $kernel = $this->boot(['config_files' => [self::CONFIG . 'challenge.yml']] + $config);
+
+        $cookie = $this->solveChallenge($kernel);
+
+        self::assertSame('/gated', $cookie->getPath());
+
+        $followUp = $this->request('/gated', '198.51.100.1');
+        $followUp->cookies->set($cookie->getName(), (string) $cookie->getValue());
+
+        self::assertSame('application reached', $kernel->handle($followUp)->getContent());
+    }
+
+    public function testAPassEarnedOutsideTheCookiePathIsSetForTheWholeSite(): void
+    {
+        // A pass scoped to /search never comes back to /gated, so the visitor
+        // would be challenged on every request. The library falls back to `/`
+        // and warns; the bundle has to set the cookie where the library said.
+        $kernel = $this->boot([
+            'config_files' => [self::CONFIG . 'challenge.yml'],
+            'challenge' => ['cookie_path' => '/search'],
+        ]);
+
+        self::assertSame('/', $this->solveChallenge($kernel)->getPath());
+    }
+
     public function testThePassTokenLetsTheVisitorThrough(): void
     {
         $kernel = $this->boot(['config_files' => [self::CONFIG . 'challenge.yml']]);
@@ -281,6 +327,57 @@ final class KernelIntegrationTest extends TestCase
         $followUp->cookies->set($cookie->getName(), (string) $cookie->getValue());
 
         self::assertSame('application reached', $kernel->handle($followUp)->getContent());
+    }
+
+    public function testASolvedMathQuestionCannotBeReplayed(): void
+    {
+        // kanopi/firewall 2.40 spends a solved math state (kanopi/firewall#511).
+        // Before, one solve could be posted again, or handed to other clients,
+        // until it expired.
+        $kernel = $this->boot(['config_files' => [self::CONFIG . 'challenge.yml']]);
+
+        $interstitial = (string) $kernel->handle($this->request('/gated', '198.51.100.1'))->getContent();
+        $solution = MathChallengeSolver::solve($interstitial);
+
+        self::assertSame(Response::HTTP_SEE_OTHER, $kernel->handle($this->submission($solution))->getStatusCode());
+
+        $replay = $kernel->handle($this->submission($solution));
+
+        self::assertSame(Response::HTTP_OK, $replay->getStatusCode(), 'a fresh interstitial, not a pass');
+        self::assertSame([], $replay->headers->getCookies());
+        self::assertSame('solution_already_used', $this->failureReason($kernel));
+    }
+
+    public function testAMathQuestionTakesOnlyMaxAttemptsAnswers(): void
+    {
+        // A math question has at most 17 answers, so a script could post them
+        // all against one question. kanopi/firewall 2.40 refuses the answer
+        // after `max_attempts`, right or wrong, unchecked (kanopi/firewall#511).
+        // `provider_options` reaches the provider through the bundle.
+        $kernel = $this->boot([
+            'config_files' => [self::CONFIG . 'challenge.yml'],
+            'challenge' => ['provider_options' => ['max_attempts' => 2]],
+        ]);
+
+        $interstitial = (string) $kernel->handle($this->request('/gated', '198.51.100.1'))->getContent();
+        $solution = MathChallengeSolver::solve($interstitial);
+        $wrong = ['challenge_answer' => '99'] + $solution;
+
+        for ($attempt = 1; $attempt <= 2; ++$attempt) {
+            $kernel->handle($this->submission($wrong));
+            self::assertSame('invalid_solution', $this->failureReason($kernel));
+        }
+
+        $tooLate = $kernel->handle($this->submission($solution));
+
+        self::assertSame(Response::HTTP_OK, $tooLate->getStatusCode(), 'the right answer, refused');
+        self::assertSame([], $tooLate->headers->getCookies());
+        self::assertSame('too_many_attempts', $this->failureReason($kernel));
+        self::assertMatchesRegularExpression(
+            '/\d+\s*\+\s*\d+/',
+            (string) $tooLate->getContent(),
+            'and a new question to answer instead'
+        );
     }
 
     public function testSubRequestsAreNotEvaluatedTwice(): void
@@ -762,6 +859,34 @@ final class KernelIntegrationTest extends TestCase
         self::assertCount(1, $cookies);
 
         return $cookies[0];
+    }
+
+    /**
+     * A challenge submission from the visitor who was challenged.
+     *
+     * @param array<string, string> $fields
+     *   The posted form.
+     */
+    private function submission(array $fields): Request
+    {
+        $submission = Request::create('/_firewall/challenge', 'POST', $fields);
+        $submission->server->set('REMOTE_ADDR', '198.51.100.1');
+
+        return $submission;
+    }
+
+    /**
+     * Why the last submission was refused.
+     */
+    private function failureReason(TestKernel $kernel): string
+    {
+        /** @var DecisionRecorder $recorder */
+        $recorder = $this->service($kernel, DecisionRecorder::class);
+        $decision = $recorder->getDecision();
+
+        self::assertInstanceOf(ChallengeFailed::class, $decision);
+
+        return $decision->getReason();
     }
 
     /**
