@@ -8,6 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 Nothing yet.
 
+## [1.5.1] — 2026-12-13
+
+### Fixed
+
+- **`kanopi:firewall:rule --lint` always failed** (#38). The command declared `--lint` and
+  forwarded it to the library's `firewall-rule`, which has no such option and refuses one it
+  doesn't know, so every run with it exited 2. The option is gone. To check the rules, the
+  managed ones included, run `kanopi:firewall:check --lint`, which the command's help now
+  says. A test now checks every option each wrapper forwards against the real script's
+  `--help`, since the other tests run the wrappers against stand-in scripts that accept
+  anything.
+
 ## [1.5.0] — 2026-12-11
 
 ### Fixed
@@ -442,7 +454,8 @@ Nothing yet.
   line — while analysing clean on 7.4 and 8.1, which is why nobody would have noticed
   without a Symfony axis in CI.
 
-[Unreleased]: https://github.com/kanopi/firewall-symfony/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/kanopi/firewall-symfony/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/kanopi/firewall-symfony/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/kanopi/firewall-symfony/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/kanopi/firewall-symfony/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/kanopi/firewall-symfony/compare/v1.2.0...v1.3.0

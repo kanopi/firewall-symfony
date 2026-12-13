@@ -82,7 +82,6 @@ final class RuleCommand extends AbstractScriptCommand
             ->addOption('name', null, InputOption::VALUE_REQUIRED, 'What the log will call the new rule. Default is generated')
             ->addOption('weight', null, InputOption::VALUE_REQUIRED, 'Evaluation order, lower first. Default 0')
             ->addOption('managed', null, InputOption::VALUE_REQUIRED, 'Managed file to write. Default is beside the first config')
-            ->addOption('lint', null, InputOption::VALUE_NONE, 'Check the managed file and report what is wrong with it')
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Report what would change and write nothing')
             ->addOption('json', null, InputOption::VALUE_NONE, 'Machine-readable output')
             ->setHelp(
@@ -97,6 +96,8 @@ final class RuleCommand extends AbstractScriptCommand
                 A durable block for one address is <comment>kanopi:firewall:block</comment> instead. That takes
                 effect on the next request with no deploy, and lapses on its own; a rule is
                 configuration, and is the better answer whenever there is time for one.
+
+                To check the rules, the managed ones included, run <comment>kanopi:firewall:check --lint</comment>.
                 HELP
             );
     }
@@ -146,7 +147,7 @@ final class RuleCommand extends AbstractScriptCommand
     {
         return $this->forwardOptions(
             $input,
-            flags: ['lint', 'dry-run', 'json'],
+            flags: ['dry-run', 'json'],
             values: ['plugin', 'response', 'name', 'weight', 'managed'],
             repeatable: ['rule', 'ip', 'path']
         );
