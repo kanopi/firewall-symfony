@@ -15,6 +15,7 @@ use Kanopi\FirewallBundle\Command\AbstractScriptCommand;
 use Kanopi\FirewallBundle\Command\BlocksCommand;
 use Kanopi\FirewallBundle\Command\ChallengeCommand;
 use Kanopi\FirewallBundle\Command\CheckCommand;
+use Kanopi\FirewallBundle\Command\DoctorCommand;
 use Kanopi\FirewallBundle\Command\EffectiveConfig;
 use Kanopi\FirewallBundle\Command\InitCommand;
 use Kanopi\FirewallBundle\Command\LogPruneCommand;
@@ -22,6 +23,7 @@ use Kanopi\FirewallBundle\Command\MigrateCommand;
 use Kanopi\FirewallBundle\Command\RuleCommand;
 use Kanopi\FirewallBundle\Command\ScriptRunner;
 use Kanopi\FirewallBundle\Command\StorageFileWiring;
+use Kanopi\FirewallBundle\Diagnostics\IntegrationDoctor;
 use Kanopi\FirewallBundle\Command\SourcesCommand;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -44,6 +46,20 @@ final class ScriptCommandTest extends TestCase
      * Directory holding the stand-in scripts.
      */
     private const BIN = __DIR__ . '/../../Fixtures/bin';
+
+    /**
+     * The library's real scripts.
+     */
+    private const LIBRARY_BIN = __DIR__ . '/../../../vendor/kanopi/firewall/bin';
+
+    /**
+     * Options a wrapper handles itself rather than forwarding as named.
+     *
+     * `config` becomes the script's config paths, `quiet-output` and
+     * `quiet-checks` become its `--quiet` (Symfony Console owns `--quiet`),
+     * and `integration-only` and `no-env` are the bundle's own.
+     */
+    private const WRAPPER_OPTIONS = ['config', 'quiet-output', 'quiet-checks', 'integration-only', 'no-env'];
 
     /**
      * Project directories project() made, for tearDown() to remove.
@@ -96,6 +112,57 @@ final class ScriptCommandTest extends TestCase
 
         $this->expectException(\Symfony\Component\Console\Exception\InvalidOptionException::class);
         $tester->execute(['--lnit' => true]);
+    }
+
+    #[DataProvider('provideScriptCommands')]
+    public function testEveryOptionIsOneTheLibrarysScriptAccepts(AbstractScriptCommand $command): void
+    {
+        // The other tests run the wrappers against stand-in scripts, which
+        // accept anything. The library's scripts refuse an option they don't
+        // know with exit 2, so a declared option the script doesn't have is a
+        // command that can only fail: `kanopi:firewall:rule --lint` was one
+        // (#38). Checked against each real script's --help.
+        $script = (new \ReflectionMethod($command, 'script'))->invoke($command);
+        self::assertIsString($script);
+
+        $help = (string) shell_exec(sprintf(
+            '%s %s --help 2>&1',
+            escapeshellarg(PHP_BINARY),
+            escapeshellarg(self::LIBRARY_BIN . '/' . $script)
+        ));
+        self::assertStringContainsString('--', $help, sprintf('%s --help should list its options', $script));
+
+        foreach ($command->getDefinition()->getOptions() as $option) {
+            if (in_array($option->getName(), self::WRAPPER_OPTIONS, true)) {
+                continue;
+            }
+
+            self::assertStringContainsString(
+                '--' . $option->getName(),
+                $help,
+                sprintf('%s forwards --%s, which %s does not accept', $command::class, $option->getName(), $script)
+            );
+        }
+    }
+
+    /**
+     * @return iterable<string, array{AbstractScriptCommand}>
+     */
+    public static function provideScriptCommands(): iterable
+    {
+        $collaborators = [new ScriptRunner(self::BIN), new EffectiveConfig(['/etc/firewall.yml'], [])];
+
+        yield 'blocks' => [new BlocksCommand(...$collaborators)];
+        yield 'challenge' => [new ChallengeCommand(...$collaborators)];
+        yield 'check' => [new CheckCommand(...$collaborators)];
+        yield 'doctor' => [new DoctorCommand(
+            ...[...$collaborators, (new \ReflectionClass(IntegrationDoctor::class))->newInstanceWithoutConstructor()]
+        )];
+        yield 'init' => [new InitCommand(...$collaborators)];
+        yield 'log-prune' => [new LogPruneCommand(...$collaborators)];
+        yield 'migrate' => [new MigrateCommand(...$collaborators)];
+        yield 'rule' => [new RuleCommand(...$collaborators)];
+        yield 'sources' => [new SourcesCommand(...$collaborators)];
     }
 
     public function testOptionsThatWereNotGivenAreNotForwarded(): void
